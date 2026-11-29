@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VTT — Speech</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d0d0d; --fg:#f0f0f0; --muted:#888; --accent:#c9ff4f; --amber:#ffb347; --red:#ff4f4f; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px "Segoe UI", system-ui, sans-serif; }
+  main { box-sizing:border-box; height:100%; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; align-items:center; gap:10px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--muted); flex:none; }
+  .dot.listening { background:var(--accent); animation:pulse 1s ease-in-out infinite; }
+  .dot.error { background:var(--red); }
+  #state { font-weight:600; letter-spacing:.06em; text-transform:uppercase; font-size:12px; }
+  #text { flex:1; overflow:auto; color:var(--muted); line-height:1.4; word-break:break-word; }
+  #hint { font-size:12px; color:#555; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.listening { animation:none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="row"><span id="dot" class="dot"></span><span id="state">Connecting…</span></div>
+  <div id="text" aria-live="polite"></div>
+  <div id="hint">Keep this window open. Press your VTT hotkey to start and stop.</div>
+</main>
+<script>
+(() => {
+  const LANG = "__LANG__";
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const $dot = document.getElementById("dot");
+  const $state = document.getElementById("state");
+  const $text = document.getElementById("text");
+
+  let rec = null, want = false, finalText = "", interimText = "", lastError = "";
+
+  function show(state, cls, text) {
+    $state.textContent = state;
+    $dot.className = "dot" + (cls ? " " + cls : "");
+    if (text !== undefined) $text.textContent = text;
+  }
+
+  function post(payload) {
+    return fetch("/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  }
+
+  if (!SR) {
+    show("Unsupported browser", "error", "This browser has no Web Speech API. Use Microsoft Edge or Google Chrome.");
+    return;
+  }
+
+  function begin(lang) {
+    finalText = ""; interimText = ""; lastError = "";
+    rec = new SR();
+    rec.lang = lang || LANG;
+    rec.continuous = true;
+    rec.interimResults = true;
+
+    rec.onresult = (e) => {
+      interimText = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += t; else interimText += t;
+      }
+      $text.textContent = (finalText + interimText).trim();
+    };
+    rec.onerror = (e) => {
+      lastError = e.error;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        want = false;
+        show("Mic blocked", "error", "Allow microphone access for this page, then try again.");
+        post({ text: "", error: e.error });
+      }
+    };
+    rec.onend = () => {
+      // Chrome ends a continuous session after a pause; restart while still wanted.
+      if (want) { try { rec.start(); } catch (_) {} return; }
+      post({ text: (finalText + interimText).trim(), error: lastError === "no-speech" ? "" : lastError });
+      show("Ready", "", "");
+    };
+
+    want = true;
+    show("Listening", "listening", "");
+    try { rec.start(); } catch (err) { show("Error", "error", String(err)); post({ text: "", error: String(err) }); }
+  }
+
+  function end() {
+    want = false;
+    if (rec) { try { rec.stop(); } catch (_) {} }
+  }
+
+  const es = new EventSource("/events");
+  es.onopen = () => show("Ready", "", "");
+  es.onerror = () => show("Disconnected", "error", "Lost connection to VTT. Start vtt.py again.");
+  es.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.cmd === "start") begin(msg.lang);
+    else if (msg.cmd === "stop") end();
+  };
+})();
+</script>
+</body>
+</html>
