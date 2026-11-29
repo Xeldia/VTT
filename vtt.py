@@ -69,7 +69,7 @@ def _make_engine():
 
 
 engine = _make_engine()
-overlay = GlaidoOverlay()
+overlay = GlaidoOverlay(on_click=lambda: _on_hotkey())
 tray = TrayIcon(on_quit=lambda: _quit())
 
 # Serialises hotkey presses so a stop and a start cannot interleave.
@@ -115,7 +115,7 @@ def _on_hotkey():
         text = engine.stop()
 
         if not text or text == "[inaudible]":
-            _set_status("hidden", "idle")
+            _set_status("idle", "idle")
             return
 
         inject_text(text)
