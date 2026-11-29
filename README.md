@@ -1,30 +1,133 @@
 # VTT — Voice to Text
 
-Press a global hotkey, speak, press it again. The transcript is pasted at your cursor in any Windows app.
+Press a hotkey, talk, and your words are typed into whatever text field has the cursor — in any Windows app, word for word while you speak.
 
-## Setup
+<p align="center"><img src="docs/window.png" alt="The VTT window: live transcript, hotkey, accent color picker and floating-logo controls" width="420"></p>
+
+## Features
+
+- **Types as you talk.** Words appear in the active field live, not after you stop. If the recognizer revises a word, VTT backspaces and retypes just that part.
+- **Works in any app.** Browsers, editors, chat apps, terminals. If the VTT window is in front, VTT hands focus back to the app you were using first.
+- **No API key needed.** The default engine is the speech recognition built into Microsoft Edge / Google Chrome.
+- **Floating logo.** A small VT logo sits above the taskbar: see-through when idle, glowing while you dictate. Click it or press the hotkey to start and stop. Drag it anywhere.
+- **Themes.** Preset colors, a rainbow slider for any color, or a Rainbow mode that cycles through every color. It recolors the window, the logo and its glow, and the tray icon.
+- **Rebindable hotkey.** Change it from the VTT window; no config editing.
+
+## Requirements
+
+- Windows 10 or 11
+- Microsoft Edge or Google Chrome (for the default engine). Firefox and Brave don't support the speech API VTT uses.
+- A microphone
+- Python 3.10+ only if you run from source
+
+## Quick start
+
+### Run from source
 
 ```powershell
 python -m venv venv
-venv\Scripts\pip install python-dotenv numpy sounddevice soundfile pynput pyperclip pystray pillow google-generativeai
+venv\Scripts\pip install python-dotenv pynput pyperclip pystray pillow
 copy .env.example .env
 venv\Scripts\python vtt.py
 ```
 
-`launcher.py` opens a small settings window (hotkey, mic, Gemini key) and then starts `vtt.py`.
+1. A small **VTT — Speech** window opens in Edge/Chrome. Keep it open (minimizing is fine). Allow the microphone the first time it asks.
+2. Click into any text field in any app.
+3. Press **Ctrl+Shift+Space** (or click the floating logo), talk, and press it again to stop.
 
-## Using it
+### Run the exe
 
-- The VT logo floats bottom-center above the taskbar: see-through when idle, glowing while listening. Drag it anywhere (it stays on screen and remembers its spot as `LOGO_POS` in `.env`); a plain click still starts/stops dictation. "Reset position" in the VTT window puts it back.
-- Click the logo or press the hotkey (default `Ctrl+Shift+Space`) to start, again to stop.
-- Your words are **typed into whatever field has the cursor, word for word while you talk**. If the recognizer revises a word, VTT backspaces and retypes just that part; the last, still-forming word is held back until the next one arrives. If the VTT window is in front, VTT first returns to the app you were using.
-- Typing is sent as raw Unicode, so Caps Lock and the keyboard layout don't affect it. VTT won't type while a menu is open or while you're still holding the hotkey.
-- It can't type into windows running as Administrator unless VTT is also run as Administrator (Windows blocks it).
-- Pick a hotkey no other app owns. `Ctrl+Alt+Space` is the Claude desktop app's shortcut, so VTT's default avoids it.
-- Theme: pick a preset, drag the rainbow slider for any color, or choose Rainbow to cycle through every color. It recolors the window, the floating logo and its glow, and the tray icon, live, and is saved as `THEME_COLOR` in `.env` (`#RRGGBB` or `rainbow`).
-- The VTT window is styled like a macOS settings pane and animated with GSAP (bundled in `ui/gsap.min.js`; skipped if your OS asks for reduced motion).
-- The VTT window shows your words live as you speak and lets you change the hotkey (Change, then press the new combo). The choice is saved to `.env`.
-- Closing the VTT window quits the app. Minimize it to keep VTT running.
+Build it once (see [Build the exe](#build-the-exe)), then double-click `dist\VTT.exe`. It needs no Python. It reads an optional `.env` placed next to it.
+
+## Using VTT
+
+| You do | What happens |
+|---|---|
+| Press the hotkey / click the logo | Starts listening; the logo glows and your words are typed as you speak |
+| Press it again | Stops, types the last held-back word, and the logo fades back |
+| Drag the logo | Moves it (it stays on screen and remembers where you left it) |
+| Close the VTT window | Quits VTT, including the floating logo |
+| Tray icon → Quit | Quits VTT |
+
+**In the VTT window** you can watch the live transcript, change the hotkey (**Change**, then press the new combo), pick the accent color, and **Reset position** for the floating logo.
+
+**How the typing behaves**
+
+- The last, still-forming word is held back until the next one arrives, so you'll see text about one word behind your voice. That keeps corrections rare.
+- Text is typed as raw Unicode, so Caps Lock and your keyboard layout don't change what comes out.
+- VTT won't type while a menu is open, or while you're still holding the hotkey.
+- If you switch to another window mid-sentence, typing continues there and never backspaces into the old one.
+
+## Settings
+
+Settings live in `.env` (copy `.env.example`). Most are also changeable from the VTT window, which saves them for you.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `STT_ENGINE` | `browser` | `browser` or `gemini` — see [Speech engines](#speech-engines) |
+| `HOTKEY` | `ctrl+shift+space` | Global toggle. Modifiers: `ctrl`, `alt`, `shift`; keys: letters, digits, `space`, `f1`–`f12` |
+| `THEME_COLOR` | `#FFD928` | Accent color as `#RRGGBB`, or `rainbow` |
+| `LOGO_POS` | *(bottom center)* | Where you dragged the logo, as `x,y`. Clear it, or use **Reset position**, to go back |
+| `STT_LANG` | `en-US` | Recognition language for the browser engine (e.g. `en-GB`, `es-ES`) |
+| `STT_PORT` | `8765` | Local port for the speech window (127.0.0.1 only) |
+| `GEMINI_API_KEY`, `MODEL`, `MIC_DEVICE`, `MIC_DEVICE_INDEX` | | Gemini engine only |
+
+> `.env` is gitignored. It can hold your API key, so never commit it.
+
+## Speech engines
+
+| Engine | Needs | Notes |
+|---|---|---|
+| `browser` (default) | Edge or Chrome | Web Speech API, live typing, no key. The speech window must stay open. |
+| `gemini` | `GEMINI_API_KEY`, a mic, and `pip install numpy sounddevice soundfile google-generativeai` | Records locally, then transcribes in one go and pastes at the end (no live typing). Its default model may be retired; I haven't re-tested it recently. `launcher.py` is a settings window for this engine. |
+
+## How it works
+
+```
+ hotkey / logo click ──▶ vtt.py ──▶ speech window (Edge/Chrome, Web Speech API)
+                                          │  interim + final text
+                                          ▼
+                         local server on 127.0.0.1  ──▶  LiveTyper ──▶ the app you're typing in
+```
+
+`vtt.py` starts a tiny local HTTP server and opens the speech page in an Edge/Chrome app window. The hotkey tells the page to start or stop over Server-Sent Events. The page streams the recognizer's transcript back, and `LiveTyper` diffs it against what's already typed, backspacing only what changed.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Hotkey does something else, or typing lands in the wrong app | Another app owns that combo. `Ctrl+Alt+Space` is the Claude desktop app's shortcut. Pick a different one with **Change**. |
+| Nothing is typed | The target window may be running as Administrator (Windows blocks typing into it unless VTT is also run as Administrator), or a menu is open there. |
+| "Mic blocked" | Allow microphone access for the VTT window (Edge/Chrome → site settings for `127.0.0.1`). |
+| "Unsupported browser" | Use Microsoft Edge or Google Chrome. |
+| VTT quit when I closed the window | By design. Minimize the window instead. |
+| Logo is missing or in the way | Drag it, or **Reset position** in the VTT window. |
+| Port already in use | Another VTT is running, or change `STT_PORT`. |
+
+## Privacy
+
+With the browser engine, your audio is processed by the browser vendor's speech service (Google for Chrome, Microsoft for Edge). VTT itself keeps nothing and sends nothing elsewhere. The speech window is served only on `127.0.0.1`. With the Gemini engine, audio is sent to Google's Gemini API.
+
+## Project layout
+
+```
+vtt.py              entry point: wires hotkey → engine → typing, theme, logo position
+launcher.py         settings window for the Gemini engine
+core/
+  browser_stt.py    local server + Edge/Chrome speech engine
+  live_typer.py     types the transcript live, correcting revisions
+  focus.py          remembers your last app, restores focus, waits for hotkey release
+  hotkey.py         global hotkey listener
+  injector.py       one-shot clipboard paste (used by the Gemini engine)
+  recorder.py       microphone recording (Gemini engine)
+  transcriber.py    Gemini transcription (Gemini engine)
+ui/
+  overlay.py        the floating, draggable, glowing logo
+  tray.py           system tray icon
+  stt.html          the VTT window (macOS-style, GSAP-animated)
+  gsap.min.js       GSAP, bundled so the window works offline
+  logo.png / .ico   the VT logo
+```
 
 ## Build the exe
 
@@ -33,20 +136,4 @@ venv\Scripts\pip install pyinstaller
 venv\Scripts\python -m PyInstaller --noconfirm --clean --onefile --noconsole --name VTT --icon ui/logo.ico --add-data "ui/stt.html;ui" --add-data "ui/logo.png;ui" --add-data "ui/gsap.min.js;ui" --exclude-module google --exclude-module grpc --exclude-module numpy --exclude-module sounddevice --exclude-module soundfile --exclude-module core.recorder --exclude-module core.transcriber vtt.py
 ```
 
-The exe (`dist\VTT.exe`) is browser-engine only and reads an optional `.env` placed next to it.
-
-## Engines
-
-Set `STT_ENGINE` in `.env`.
-
-| Engine | Needs | Notes |
-|---|---|---|
-| `browser` (default) | Microsoft Edge or Google Chrome | Uses the Web Speech API. No API key. `vtt.py` opens a small app window that must stay open; allow the microphone once. Audio goes to the browser vendor's speech service. Firefox and Brave are not supported. |
-| `gemini` | `GEMINI_API_KEY`, a microphone | Records locally, sends the WAV to Gemini. |
-
-## Layout
-
-- `vtt.py` — entry point, wires hotkey → engine → paste
-- `launcher.py` — settings window
-- `core/` — `hotkey`, `injector` (clipboard paste), `browser_stt`, `recorder`, `transcriber` (Gemini)
-- `ui/` — `overlay` (floating pill), `tray`, `stt.html` (browser speech page)
+The result is `dist\VTT.exe` (about 15 MB). It's browser-engine only; the Gemini packages are left out to keep it small. `dist/` and `build/` are gitignored.
