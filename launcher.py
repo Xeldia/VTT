@@ -54,7 +54,7 @@ def load_env() -> dict:
     load_dotenv(ENV_FILE, override=True)
     return {
         "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", ""),
-        "HOTKEY": os.environ.get("HOTKEY", "ctrl+alt+space"),
+        "HOTKEY": os.environ.get("HOTKEY", "ctrl+shift+space"),
         "MODEL": os.environ.get("MODEL", "gemini-2.0-flash"),
         "MIC_DEVICE": os.environ.get("MIC_DEVICE", ""),
     }
@@ -298,7 +298,7 @@ class LauncherApp:
 
         self._spacer(parent, 4)
         tk.Label(
-            parent, text="Examples:  ctrl+alt+space   ctrl+shift+v   f9   ctrl+alt+r",
+            parent, text="Examples:  ctrl+shift+space   ctrl+shift+v   f9   ctrl+alt+r",
             font=FONT_SMALL, fg=TEXT_MUTED, bg=BG_BASE, anchor="w",
         ).pack(fill="x")
 

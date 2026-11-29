@@ -16,7 +16,11 @@ venv\Scripts\python vtt.py
 ## Using it
 
 - The VT logo floats bottom-center above the taskbar: see-through when idle, glowing while listening.
-- Click the logo or press the hotkey to start, again to stop. The text is pasted at your cursor.
+- Click the logo or press the hotkey (default `Ctrl+Shift+Space`) to start, again to stop.
+- Your words are **typed into whatever field has the cursor, word for word while you talk**. If the recognizer revises a word, VTT backspaces and retypes just that part; the last, still-forming word is held back until the next one arrives. If the VTT window is in front, VTT first returns to the app you were using.
+- Typing is sent as raw Unicode, so Caps Lock and the keyboard layout don't affect it. VTT won't type while a menu is open or while you're still holding the hotkey.
+- It can't type into windows running as Administrator unless VTT is also run as Administrator (Windows blocks it).
+- Pick a hotkey no other app owns. `Ctrl+Alt+Space` is the Claude desktop app's shortcut, so VTT's default avoids it.
 - The VTT window shows your words live as you speak and lets you change the hotkey (Change, then press the new combo). The choice is saved to `.env`.
 - Closing the VTT window quits the app. Minimize it to keep VTT running.
 

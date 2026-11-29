@@ -21,12 +21,14 @@ from dotenv import load_dotenv
 ROOT_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env", override=True)
 
+from core import focus
 from core.hotkey import HotkeyListener
 from core.injector import inject_text
+from core.live_typer import LiveTyper
 from ui.overlay import GlaidoOverlay
 from ui.tray import TrayIcon
 
-HOTKEY = os.environ.get("HOTKEY", "ctrl+alt+space")
+HOTKEY = os.environ.get("HOTKEY", "ctrl+shift+space")
 ENGINE = os.environ.get("STT_ENGINE", "browser").strip().lower()
 MODEL = os.environ.get("MODEL", "gemini-2.0-flash")
 STT_LANG = os.environ.get("STT_LANG", "en-US")
@@ -73,6 +75,8 @@ def _make_engine():
 engine = _make_engine()
 overlay = GlaidoOverlay(on_click=lambda: _on_hotkey())
 tray = TrayIcon(on_quit=lambda: _quit())
+# Types the transcript into the active field word for word while you talk.
+typer = LiveTyper()
 
 # Serialises hotkey presses so a stop and a start cannot interleave.
 _toggle_lock = threading.Lock()
@@ -102,6 +106,7 @@ def _on_hotkey():
                     # Page was closed: reopen it and wait for it to connect.
                     engine.open_browser()
                     engine.wait_connected()
+                typer.reset()
                 engine.start()
             except Exception as exc:
                 print(f"[VTT] Could not start listening: {exc}", file=sys.stderr)
@@ -115,11 +120,18 @@ def _on_hotkey():
     try:
         _set_status("processing", "processing")
         text = engine.stop()
+        typer.flush()
+
+        if typer.active:
+            # Already typed live while you were talking.
+            _set_status("done" if text else "idle", "success" if text else "idle")
+            return
 
         if not text or text == "[inaudible]":
             _set_status("idle", "idle")
             return
 
+        # Engines that only produce text at the end (Gemini) paste it in one go.
         inject_text(text)
         _set_status("done", "success")
     except Exception as exc:
@@ -180,6 +192,7 @@ def _on_stt_command(cmd: dict) -> dict:
 
 if ENGINE != "gemini":
     engine.on_command = _on_stt_command
+    engine.on_live = typer.update
     # Closing the VTT window quits the app (the floating logo goes with it).
     engine.on_closed = _quit
 
@@ -187,6 +200,7 @@ if ENGINE != "gemini":
 def main():
     print(f"[VTT] Ready. Engine: {ENGINE}  Hotkey: {HOTKEY}")
     hotkey.start()
+    focus.start_tracking()
     threading.Thread(target=tray.start, daemon=True).start()
     # Tk must own the main thread.
     overlay.run()

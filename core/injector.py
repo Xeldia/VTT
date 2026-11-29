@@ -11,6 +11,8 @@ import threading
 import pyperclip
 from pynput.keyboard import Controller, Key
 
+from core import focus
+
 _keyboard = Controller()
 
 _KEY_DELAY = 0.05
@@ -30,6 +32,9 @@ def _do_inject(text: str):
         original_clipboard = ""
 
     try:
+        # If VTT's own window is in front, go back to the app you were typing in
+        focus.ensure_target_focus()
+
         # Put our text on the clipboard
         pyperclip.copy(text)
         time.sleep(_PASTE_DELAY)

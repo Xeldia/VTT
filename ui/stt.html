@@ -82,7 +82,7 @@
     <span id="hkmsg" aria-live="polite"></span>
   </section>
 
-  <footer>Closing this window quits VTT. Minimize it to keep it running.</footer>
+  <footer>Your words are typed into whatever field has the cursor, as you speak. Closing this window quits VTT; minimizing is fine.</footer>
 </main>
 
 <script>
@@ -117,6 +117,24 @@
     return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   }
 
+  /* ---------- live stream to VTT (typed into your active app as you talk) ---------- */
+  const join = (a, b) => !a ? b.trimStart() : (!b ? a : a.trimEnd() + " " + b.trimStart());
+  let liveBusy = false, livePending = null;
+
+  function sendLive(done) {
+    livePending = { final: finalText, interim: interimText, done };
+    pumpLive();
+  }
+  async function pumpLive() {
+    if (liveBusy || !livePending) return;       // latest update wins; older ones are dropped
+    liveBusy = true;
+    const p = livePending; livePending = null;
+    try { await post("/live", p); } catch (_) {}
+    liveBusy = false;
+    pumpLive();
+  }
+  async function drainLive() { while (liveBusy || livePending) await new Promise((r) => setTimeout(r, 20)); }
+
   /* ---------- speech recognition ---------- */
   let rec = null, want = false, finalText = "", interimText = "", lastError = "";
 
@@ -131,9 +149,11 @@
       interimText = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += t; else interimText += t;
+        if (e.results[i].isFinal) finalText = join(finalText, t.trim()); else interimText += t;
       }
-      renderText(finalText, interimText);
+      interimText = interimText.trim();
+      renderText(finalText, finalText && interimText ? " " + interimText : interimText);
+      sendLive(false);
     };
     rec.onerror = (e) => {
       lastError = e.error;
@@ -144,11 +164,17 @@
         post("/result", { text: "", error: e.error });
       }
     };
-    rec.onend = () => {
+    rec.onend = async () => {
       // Chrome/Edge end a continuous session after a pause; restart while still wanted.
-      if (want) { try { rec.start(); } catch (_) {} return; }
-      const text = (finalText + interimText).trim();
+      if (want) {
+        finalText = join(finalText, interimText); interimText = "";
+        try { rec.start(); } catch (_) {}
+        return;
+      }
+      const text = join(finalText, interimText);
       $live.classList.remove("listening");
+      sendLive(true);                 // tell VTT to type the held-back last word too
+      await drainLive();
       post("/result", { text, error: lastError === "no-speech" ? "" : lastError });
       if (text) { setStatus("Sent to cursor", "sent"); renderText(text, "", ""); }
       else { setStatus("Ready", ""); renderText("", "", "Didn't catch anything. Try again."); }

@@ -2,8 +2,8 @@
 VTT — Hotkey handler
 Listens for a global hotkey. On each press: toggles recording on/off.
 
-Default hotkey: Ctrl + Alt + Space
-Change it in .env: HOTKEY=ctrl+alt+space
+Default hotkey: Ctrl + Shift + Space (Ctrl + Alt + Space opens the Claude desktop app)
+Change it in .env: HOTKEY=ctrl+shift+space
 """
 
 import os

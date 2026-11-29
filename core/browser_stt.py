@@ -60,9 +60,11 @@ class BrowserSTT:
         self._browser_proc = None
 
         # Shown in the page; kept in sync by vtt.py when it changes
-        self.hotkey = "ctrl+alt+space"
+        self.hotkey = "ctrl+shift+space"
         # on_command(dict) -> dict, called when the page sends a command (e.g. change hotkey)
         self.on_command = None
+        # on_live(final, interim, done), called as the page's transcript changes
+        self.on_live = None
         # on_closed(), called when the page has been closed (and did not come back)
         self.on_closed = None
         self._ever_connected = False
@@ -192,7 +194,7 @@ class BrowserSTT:
                     self._send(404, b"not found")
 
             def do_POST(self):
-                if self.path not in ("/result", "/cmd"):
+                if self.path not in ("/result", "/cmd", "/live"):
                     self._send(404, b"not found")
                     return
                 length = int(self.headers.get("Content-Length") or 0)
@@ -200,6 +202,12 @@ class BrowserSTT:
                     data = json.loads(self.rfile.read(length) or b"{}")
                 except json.JSONDecodeError:
                     self._send(400, b"bad json")
+                    return
+
+                if self.path == "/live":
+                    if engine.on_live:
+                        engine.on_live(data.get("final", ""), data.get("interim", ""), bool(data.get("done")))
+                    self._send(204, b"")
                     return
 
                 if self.path == "/result":
