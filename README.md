@@ -21,6 +21,7 @@ venv\Scripts\python vtt.py
 - Typing is sent as raw Unicode, so Caps Lock and the keyboard layout don't affect it. VTT won't type while a menu is open or while you're still holding the hotkey.
 - It can't type into windows running as Administrator unless VTT is also run as Administrator (Windows blocks it).
 - Pick a hotkey no other app owns. `Ctrl+Alt+Space` is the Claude desktop app's shortcut, so VTT's default avoids it.
+- Theme: pick a preset color or any custom color in the VTT window. It recolors the window, the floating logo and its glow, and the tray icon, live, and is saved as `THEME_COLOR` in `.env`.
 - The VTT window shows your words live as you speak and lets you change the hotkey (Change, then press the new combo). The choice is saved to `.env`.
 - Closing the VTT window quits the app. Minimize it to keep VTT running.
 

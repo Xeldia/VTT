@@ -9,7 +9,9 @@
     color-scheme: dark;
     --bg: #0b0b0b; --panel: #151515; --line: #2a2a2a;
     --fg: #f0f0f0; --muted: #8a8a8a; --faint: #555;
-    --accent: #ffd928; --accent-ink: #1a1500; --red: #ff5a5a; --amber: #ffb347;
+    --accent: __THEME__; --accent-ink: #1a1500;
+    --accent-dim: color-mix(in srgb, var(--accent) 38%, #0b0b0b);
+    --accent-deep: color-mix(in srgb, var(--accent) 22%, #0b0b0b); --red: #ff5a5a; --amber: #ffb347;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
@@ -17,13 +19,14 @@
   main { height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 14px; }
 
   header { display: flex; align-items: center; gap: 12px; }
-  header img { height: 28px; width: auto; display: block; }
+  .logo { width: 42px; height: 30px; background: var(--accent);
+    -webkit-mask: url(/logo.png) center / contain no-repeat; mask: url(/logo.png) center / contain no-repeat; }
   header h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .04em; }
   .status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
     padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
     font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-  .status.listening { color: var(--accent); border-color: #5c4d00; }
+  .status.listening { color: var(--accent); border-color: var(--accent-dim); }
   .status.listening .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1s ease-in-out infinite; }
   .status.sent { color: var(--accent); }
   .status.sent .dot { background: var(--accent); }
@@ -37,10 +40,18 @@
   #text .final { color: var(--fg); }
   #text .interim { color: var(--muted); }
   #text .placeholder { color: var(--faint); font-size: 14px; }
-  .live.listening { border-color: #5c4d00; box-shadow: 0 0 0 1px #3a3000, 0 0 24px -8px var(--accent); }
+  .live.listening { border-color: var(--accent-dim); box-shadow: 0 0 0 1px var(--accent-deep), 0 0 24px -8px var(--accent); }
 
   .hotkey { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .hotkey .title { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-right: 2px; }
+  .hotkey .title, .theme .title { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-right: 2px; min-width: 48px; }
+  .theme { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .swatches { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+  .sw { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid transparent; }
+  .sw:hover { border-color: #888; color: inherit; }
+  .sw[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 2px var(--bg) inset; }
+  .custom input { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; cursor: pointer; }
+  #thmsg { font-size: 12px; color: var(--muted); }
+  #thmsg.bad { color: var(--red); }
   .keys { display: inline-flex; gap: 6px; flex-wrap: wrap; }
   kbd { font: 600 12px "Segoe UI", sans-serif; padding: 3px 9px; border-radius: 6px;
     background: #1d1d1d; border: 1px solid var(--line); border-bottom-width: 2px; color: var(--fg); }
@@ -64,7 +75,7 @@
 <body>
 <main>
   <header>
-    <img src="/logo.png" alt="" onerror="this.remove()">
+    <div class="logo" aria-hidden="true"></div>
     <h1>VTT</h1>
     <span id="status" class="status" role="status"><span class="dot"></span><span id="statusText">Connecting</span></span>
   </header>
@@ -82,6 +93,13 @@
     <span id="hkmsg" aria-live="polite"></span>
   </section>
 
+  <section class="theme" aria-label="Color theme">
+    <span class="title">Theme</span>
+    <span class="swatches" id="swatches" role="group" aria-label="Preset colors"></span>
+    <label class="custom" title="Custom color"><input type="color" id="custom" aria-label="Custom color"></label>
+    <span id="thmsg" aria-live="polite"></span>
+  </section>
+
   <footer>Your words are typed into whatever field has the cursor, as you speak. Closing this window quits VTT; minimizing is fine.</footer>
 </main>
 
@@ -92,7 +110,7 @@
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   // Edge/Chrome remember an app window's last size; keep this one compact.
-  try { if (window.outerWidth > 700 || window.outerHeight > 600) window.resizeTo(520, 470); } catch (_) {}
+  try { if (window.outerWidth > 700 || window.outerHeight > 600) window.resizeTo(520, 520); } catch (_) {}
 
   const $ =(id) => document.getElementById(id);
   const $status = $("status"), $statusText = $("statusText"), $text = $("text"), $live = $("live");
@@ -261,6 +279,43 @@
   $change.addEventListener("click", startCapture);
   $cancel.addEventListener("click", () => { msg("Cancelled.", ""); stopCapture(); });
   showKeys(hotkey, false);
+
+  /* ---------- color theme ---------- */
+  const THEMES = [["Gold", "#FFD928"], ["Cyan", "#22D3EE"], ["Green", "#4ADE80"], ["Purple", "#A78BFA"],
+                  ["Pink", "#F472B6"], ["Red", "#FF5A5A"], ["Orange", "#FB923C"], ["White", "#F5F5F5"]];
+  const $swatches = $("swatches"), $custom = $("custom"), $thmsg = $("thmsg");
+
+  function inkFor(hex) {                       // readable text colour on top of the accent
+    const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#101010" : "#ffffff";
+  }
+
+  function applyTheme(hex) {
+    const css = document.documentElement.style;
+    css.setProperty("--accent", hex);
+    css.setProperty("--accent-ink", inkFor(hex));
+    $custom.value = hex.toLowerCase();
+    for (const b of $swatches.children) b.setAttribute("aria-pressed", String(b.dataset.hex.toLowerCase() === hex.toLowerCase()));
+  }
+
+  async function chooseTheme(hex) {
+    applyTheme(hex);
+    $thmsg.className = ""; $thmsg.textContent = "";
+    try {
+      const j = await (await post("/cmd", { type: "theme", value: hex })).json();
+      if (!j.ok) { $thmsg.className = "bad"; $thmsg.textContent = j.error || "Could not change the theme."; }
+    } catch (_) { $thmsg.className = "bad"; $thmsg.textContent = "Lost connection to VTT."; }
+  }
+
+  for (const [name, hex] of THEMES) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "sw"; b.style.setProperty("--c", hex);
+    b.dataset.hex = hex; b.title = name; b.setAttribute("aria-label", name + " theme");
+    b.addEventListener("click", () => chooseTheme(hex));
+    $swatches.appendChild(b);
+  }
+  $custom.addEventListener("change", () => chooseTheme($custom.value));
+  applyTheme("__THEME__");
 
   /* ---------- connection to VTT ---------- */
   if (!SR) {

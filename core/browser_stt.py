@@ -61,6 +61,7 @@ class BrowserSTT:
 
         # Shown in the page; kept in sync by vtt.py when it changes
         self.hotkey = "ctrl+shift+space"
+        self.theme = "#FFD928"
         # on_command(dict) -> dict, called when the page sends a command (e.g. change hotkey)
         self.on_command = None
         # on_live(final, interim, done), called as the page's transcript changes
@@ -89,7 +90,7 @@ class BrowserSTT:
         exe = _find_browser()
         if exe:
             self._browser_proc = subprocess.Popen(
-                [exe, f"--app={url}", "--window-size=520,470", "--window-position=40,40"],
+                [exe, f"--app={url}", "--window-size=520,520", "--window-position=40,40"],
             )
         else:
             webbrowser.open(url)
@@ -184,6 +185,7 @@ class BrowserSTT:
                         PAGE_PATH.read_text(encoding="utf-8")
                         .replace("__LANG__", engine.lang)
                         .replace("__HOTKEY__", engine.hotkey)
+                        .replace("__THEME__", engine.theme)
                     )
                     self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
                 elif self.path == "/logo.png" and LOGO_PATH.is_file():

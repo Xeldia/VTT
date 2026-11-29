@@ -11,6 +11,7 @@ Run directly, or via launcher.py (which lets you configure .env first).
 """
 
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -33,6 +34,9 @@ ENGINE = os.environ.get("STT_ENGINE", "browser").strip().lower()
 MODEL = os.environ.get("MODEL", "gemini-2.0-flash")
 STT_LANG = os.environ.get("STT_LANG", "en-US")
 STT_PORT = int(os.environ.get("STT_PORT", "8765"))
+THEME = os.environ.get("THEME_COLOR", "#FFD928")   # accent colour for the logo, glow and window
+if not re.fullmatch(r"#[0-9a-fA-F]{6}", THEME):
+    THEME = "#FFD928"
 
 
 class GeminiEngine:
@@ -67,14 +71,16 @@ def _make_engine():
 
     engine = BrowserSTT(port=STT_PORT, lang=STT_LANG)
     engine.hotkey = HOTKEY
+    engine.theme = THEME
     engine.serve()
     engine.open_browser()
     return engine
 
 
 engine = _make_engine()
-overlay = GlaidoOverlay(on_click=lambda: _on_hotkey())
+overlay = GlaidoOverlay(on_click=lambda: _on_hotkey(), accent=THEME)
 tray = TrayIcon(on_quit=lambda: _quit())
+tray.set_theme(THEME)
 # Types the transcript into the active field word for word while you talk.
 typer = LiveTyper()
 
@@ -144,13 +150,36 @@ def _on_hotkey():
 hotkey = HotkeyListener(HOTKEY, _on_hotkey)
 
 
-def _save_hotkey(value: str):
-    """Persist the hotkey so it survives a restart."""
+def _save_setting(key: str, value: str):
+    """Persist a setting to .env so it survives a restart."""
     from dotenv import set_key
 
     env_file = ROOT_DIR / ".env"
     env_file.touch(exist_ok=True)
-    set_key(str(env_file), "HOTKEY", value)
+    set_key(str(env_file), key, value)
+
+
+def _save_hotkey(value: str):
+    _save_setting("HOTKEY", value)
+
+
+def _change_theme(value: str) -> dict:
+    """Recolour the logo, glow and tray icon live, and remember the choice."""
+    global THEME
+
+    value = value.strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return {"ok": False, "error": "Colour must look like #RRGGBB."}
+
+    THEME = value.upper()
+    overlay.set_theme(THEME)
+    tray.set_theme(THEME)
+    engine.theme = THEME
+    try:
+        _save_setting("THEME_COLOR", THEME)
+    except OSError as exc:
+        return {"ok": True, "theme": THEME, "error": f"Changed, but could not save to .env: {exc}"}
+    return {"ok": True, "theme": THEME}
 
 
 def _change_hotkey(value: str) -> dict:
@@ -187,6 +216,8 @@ def _on_stt_command(cmd: dict) -> dict:
         return {"ok": True}
     if kind == "hotkey":
         return _change_hotkey(str(cmd.get("value", "")))
+    if kind == "theme":
+        return _change_theme(str(cmd.get("value", "")))
     return {"ok": False, "error": "Unknown command."}
 
 

@@ -4,8 +4,11 @@ Shows a small icon in the Windows taskbar tray with status and quit option.
 """
 
 import threading
+from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 import pystray
+
+LOGO_PATH = Path(__file__).resolve().parent / "logo.png"
 
 
 def _make_icon(color: str = "#8b5cf6", label: str = "V") -> Image.Image:
@@ -29,8 +32,23 @@ def _make_icon(color: str = "#8b5cf6", label: str = "V") -> Image.Image:
     return img
 
 
+def _logo_icon(color: str) -> Image.Image:
+    """The VT logo tinted with the theme colour (falls back to a plain letter badge)."""
+    try:
+        logo = Image.open(LOGO_PATH).convert("RGBA")
+    except Exception:
+        return _make_icon(color, "V")
+    logo.thumbnail((60, 60))
+    rgb = tuple(int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    tinted = Image.new("RGBA", logo.size, rgb + (255,))
+    tinted.putalpha(logo.getchannel("A"))
+    icon = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    icon.alpha_composite(tinted, ((64 - tinted.width) // 2, (64 - tinted.height) // 2))
+    return icon
+
+
 ICONS = {
-    "idle": _make_icon("#8b5cf6", "V"),
+    "idle": _logo_icon("#FFD928"),
     "recording": _make_icon("#ef4444", "●"),
     "processing": _make_icon("#f59e0b", "…"),
     "success": _make_icon("#22c55e", "✓"),
@@ -67,6 +85,12 @@ class TrayIcon:
             menu=menu,
         )
         self._tray.run()
+
+    def set_theme(self, color: str):
+        """Recolour the idle tray icon with the theme colour."""
+        ICONS["idle"] = _logo_icon(color)
+        if self._tray and self._status == "idle":
+            self._tray.icon = ICONS["idle"]
 
     def set_status(self, status: str):
         self._status = status

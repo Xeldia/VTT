@@ -174,6 +174,11 @@ def _work_area(root: tk.Tk) -> tuple[int, int, int, int]:
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 48
 
 
+def _hex_to_rgb(value: str) -> tuple[int, int, int]:
+    value = value.lstrip("#")
+    return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+
+
 class GlaidoOverlay:
     """
     Floating logo, controlled from any thread via set_state().
@@ -182,8 +187,9 @@ class GlaidoOverlay:
     on_click: called (on a worker thread) when the logo is clicked.
     """
 
-    def __init__(self, on_click=None):
+    def __init__(self, on_click=None, accent: str = "#FFD928"):
         self._on_click = on_click
+        self._accent = _hex_to_rgb(accent)   # logo + glow colour (the theme)
         self._state = "idle"
         self._root = None
         self._win = None
@@ -193,7 +199,7 @@ class GlaidoOverlay:
         # Eased display values
         self._opacity = IDLE_OPACITY
         self._glow = 0.0
-        self._color = COLOR_YELLOW
+        self._color = self._accent
         self._last_key = None
 
         self._base = None
@@ -220,6 +226,24 @@ class GlaidoOverlay:
         if self._root:
             self._root.after(0, self._root.destroy)
 
+    def set_theme(self, accent: str):
+        """Thread-safe: recolour the logo and its glow (e.g. '#4ADE80')."""
+        if self._root:
+            self._root.after(0, self._apply_theme, _hex_to_rgb(accent))
+
+    def _apply_theme(self, rgb: tuple[int, int, int]):
+        self._accent = rgb
+        self._base = self._tinted(rgb)
+        if self._state in ("listening", "done"):
+            self._color = rgb
+        self._last_key = None   # force a redraw on the next tick
+
+    def _tinted(self, rgb: tuple[int, int, int]) -> Image.Image:
+        """The logo shape filled with one colour."""
+        img = Image.new("RGBA", self._size, rgb + (255,))
+        img.putalpha(self._logo_mask)
+        return img
+
     # ── Construction ─────────────────────────────────
 
     def _load_assets(self):
@@ -230,9 +254,10 @@ class GlaidoOverlay:
         w_win, h_win = LOGO_W + 2 * GLOW_PAD, h + 2 * GLOW_PAD
         self._size = (w_win, h_win)
 
-        self._base = Image.new("RGBA", self._size, COLOR_YELLOW + (0,))
-        self._base.alpha_composite(logo, (GLOW_PAD, GLOW_PAD))
-        self._logo_mask = self._base.getchannel("A")
+        canvas = Image.new("RGBA", self._size, (0, 0, 0, 0))
+        canvas.alpha_composite(logo, (GLOW_PAD, GLOW_PAD))
+        self._logo_mask = canvas.getchannel("A")   # the logo's shape, whatever colour it is
+        self._base = self._tinted(self._accent)
 
         # Soft halo: a wide blur plus a tight blur of the logo shape
         wide = self._logo_mask.filter(ImageFilter.GaussianBlur(14)).point(lambda v: min(255, int(v * 1.7)))
@@ -299,13 +324,13 @@ class GlaidoOverlay:
         self._state = state
 
         if state == "done":
-            self._color = COLOR_YELLOW
+            self._color = self._accent
             self._root.after(900, lambda: self._back_to_idle("done"))
         elif state == "error":
             self._color = COLOR_RED
             self._root.after(2000, lambda: self._back_to_idle("error"))
         elif state == "listening":
-            self._color = COLOR_YELLOW
+            self._color = self._accent
         elif state == "processing":
             self._color = COLOR_AMBER
 
