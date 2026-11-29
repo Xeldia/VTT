@@ -17,6 +17,7 @@ WS_EX_NOACTIVATE: clicking it never steals keyboard focus from the app you
 are typing in (the text is pasted there).
 """
 
+import colorsys
 import ctypes
 import math
 import os
@@ -189,7 +190,9 @@ class GlaidoOverlay:
 
     def __init__(self, on_click=None, accent: str = "#FFD928"):
         self._on_click = on_click
-        self._accent = _hex_to_rgb(accent)   # logo + glow colour (the theme)
+        # Logo + glow colour (the theme). 'rainbow' cycles through every hue.
+        self._rainbow = accent == "rainbow"
+        self._accent = _hex_to_rgb("#FFD928" if self._rainbow else accent)
         self._state = "idle"
         self._root = None
         self._win = None
@@ -227,11 +230,16 @@ class GlaidoOverlay:
             self._root.after(0, self._root.destroy)
 
     def set_theme(self, accent: str):
-        """Thread-safe: recolour the logo and its glow (e.g. '#4ADE80')."""
+        """Thread-safe: recolour the logo and its glow ('#4ADE80', or 'rainbow')."""
         if self._root:
-            self._root.after(0, self._apply_theme, _hex_to_rgb(accent))
+            self._root.after(0, self._apply_theme, accent)
 
-    def _apply_theme(self, rgb: tuple[int, int, int]):
+    def _apply_theme(self, accent: str):
+        self._rainbow = accent == "rainbow"
+        if not self._rainbow:
+            self._set_accent(_hex_to_rgb(accent))
+
+    def _set_accent(self, rgb: tuple[int, int, int]):
         self._accent = rgb
         self._base = self._tinted(rgb)
         if self._state in ("listening", "done"):
@@ -355,6 +363,14 @@ class GlaidoOverlay:
         return (HOVER_OPACITY if self._hover else IDLE_OPACITY), 0.0
 
     def _tick(self):
+        if self._rainbow:
+            # One full colour cycle every ~16 s, in 240 steps so idle redraws stay cheap.
+            hue = (int(time.monotonic() * 15) % 240) / 240
+            r, g, b = colorsys.hsv_to_rgb(hue, 0.62, 1.0)
+            rgb = (int(r * 255), int(g * 255), int(b * 255))
+            if rgb != self._accent:
+                self._set_accent(rgb)
+
         op_t, glow_t = self._targets()
         self._opacity += (op_t - self._opacity) * 0.30
         self._glow += (glow_t - self._glow) * 0.30

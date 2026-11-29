@@ -21,7 +21,8 @@ venv\Scripts\python vtt.py
 - Typing is sent as raw Unicode, so Caps Lock and the keyboard layout don't affect it. VTT won't type while a menu is open or while you're still holding the hotkey.
 - It can't type into windows running as Administrator unless VTT is also run as Administrator (Windows blocks it).
 - Pick a hotkey no other app owns. `Ctrl+Alt+Space` is the Claude desktop app's shortcut, so VTT's default avoids it.
-- Theme: pick a preset color or any custom color in the VTT window. It recolors the window, the floating logo and its glow, and the tray icon, live, and is saved as `THEME_COLOR` in `.env`.
+- Theme: pick a preset, drag the rainbow slider for any color, or choose Rainbow to cycle through every color. It recolors the window, the floating logo and its glow, and the tray icon, live, and is saved as `THEME_COLOR` in `.env` (`#RRGGBB` or `rainbow`).
+- The VTT window is styled like a macOS settings pane and animated with GSAP (bundled in `ui/gsap.min.js`; skipped if your OS asks for reduced motion).
 - The VTT window shows your words live as you speak and lets you change the hotkey (Change, then press the new combo). The choice is saved to `.env`.
 - Closing the VTT window quits the app. Minimize it to keep VTT running.
 
@@ -29,7 +30,7 @@ venv\Scripts\python vtt.py
 
 ```powershell
 venv\Scripts\pip install pyinstaller
-venv\Scripts\python -m PyInstaller --noconfirm --clean --onefile --noconsole --name VTT --icon ui/logo.ico --add-data "ui/stt.html;ui" --add-data "ui/logo.png;ui" --exclude-module google --exclude-module grpc --exclude-module numpy --exclude-module sounddevice --exclude-module soundfile --exclude-module core.recorder --exclude-module core.transcriber vtt.py
+venv\Scripts\python -m PyInstaller --noconfirm --clean --onefile --noconsole --name VTT --icon ui/logo.ico --add-data "ui/stt.html;ui" --add-data "ui/logo.png;ui" --add-data "ui/gsap.min.js;ui" --exclude-module google --exclude-module grpc --exclude-module numpy --exclude-module sounddevice --exclude-module soundfile --exclude-module core.recorder --exclude-module core.transcriber vtt.py
 ```
 
 The exe (`dist\VTT.exe`) is browser-engine only and reads an optional `.env` placed next to it.

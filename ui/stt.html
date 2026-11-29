@@ -5,119 +5,168 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VTT — Speech</title>
 <style>
+  /* macOS dark-mode look: grouped inset cards, hairline separators, system grays */
   :root {
     color-scheme: dark;
-    --bg: #0b0b0b; --panel: #151515; --line: #2a2a2a;
-    --fg: #f0f0f0; --muted: #8a8a8a; --faint: #555;
-    --accent: __THEME__; --accent-ink: #1a1500;
-    --accent-dim: color-mix(in srgb, var(--accent) 38%, #0b0b0b);
-    --accent-deep: color-mix(in srgb, var(--accent) 22%, #0b0b0b); --red: #ff5a5a; --amber: #ffb347;
+    --accent: __THEME__; --accent-ink: #101010;
+    --bg: #1c1c1e; --card: #28282a; --well: #151517;
+    --hairline: rgba(255,255,255,.09); --text: #f5f5f7; --text2: #a1a1a6; --text3: #6e6e73;
+    --green: #30d158; --red: #ff453a;
+    --hue-track: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
-    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); -webkit-font-smoothing: antialiased; }
   main { height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 14px; }
 
+  /* title area */
   header { display: flex; align-items: center; gap: 12px; }
-  .logo { width: 42px; height: 30px; background: var(--accent);
+  .logo { width: 40px; height: 29px; flex: none; background: var(--accent);
     -webkit-mask: url(/logo.png) center / contain no-repeat; mask: url(/logo.png) center / contain no-repeat; }
-  header h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .04em; }
-  .status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
-    padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
-    font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-  .status.listening { color: var(--accent); border-color: var(--accent-dim); }
-  .status.listening .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1s ease-in-out infinite; }
-  .status.sent { color: var(--accent); }
-  .status.sent .dot { background: var(--accent); }
-  .status.error { color: var(--red); border-color: #5a2222; }
+  .titles h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .titles p { margin: 0; font-size: 12px; color: var(--text2); }
+  .status { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px;
+    border-radius: 999px; background: rgba(255,255,255,.07); font-size: 12px; font-weight: 500; color: var(--text2);
+    transition: color .25s, background .25s; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; transition: background .25s; }
+  .status.listening { color: var(--text); background: color-mix(in srgb, var(--accent) 22%, #1c1c1e); }
+  .status.listening .dot { background: var(--accent); }
+  .status.sent .dot { background: var(--green); }
+  .status.sent { color: var(--text); }
   .status.error .dot { background: var(--red); }
+  .status.error { color: var(--red); }
 
-  .live { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel);
-    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
-  .live label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; }
-  #text { flex: 1; overflow-y: auto; font-size: 18px; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
-  #text .final { color: var(--fg); }
-  #text .interim { color: var(--muted); }
-  #text .placeholder { color: var(--faint); font-size: 14px; }
-  .live.listening { border-color: var(--accent-dim); box-shadow: 0 0 0 1px var(--accent-deep), 0 0 24px -8px var(--accent); }
+  /* cards */
+  .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 14px; }
+  .live { position: relative; flex: 1; min-height: 150px; display: flex; flex-direction: column; padding: 12px 15px;
+    background: var(--well); }
+  .live .cap { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text3); margin-bottom: 6px; }
+  .live .glow { position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+    box-shadow: 0 0 0 1.5px var(--accent), 0 0 26px -2px var(--accent); }
+  #text { flex: 1; overflow-y: auto; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+  #text .final { color: var(--text); }
+  #text .interim { color: var(--text2); }
+  #text .placeholder { color: var(--text3); font-size: 14px; }
 
-  .hotkey { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .hotkey .title, .theme .title { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-right: 2px; min-width: 48px; }
-  .theme { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .swatches { display: inline-flex; gap: 8px; flex-wrap: wrap; }
-  .sw { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid transparent; }
-  .sw:hover { border-color: #888; color: inherit; }
-  .sw[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 2px var(--bg) inset; }
-  .custom input { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; cursor: pointer; }
-  #thmsg { font-size: 12px; color: var(--muted); }
-  #thmsg.bad { color: var(--red); }
-  .keys { display: inline-flex; gap: 6px; flex-wrap: wrap; }
-  kbd { font: 600 12px "Segoe UI", sans-serif; padding: 3px 9px; border-radius: 6px;
-    background: #1d1d1d; border: 1px solid var(--line); border-bottom-width: 2px; color: var(--fg); }
-  .capturing kbd { border-color: var(--accent); color: var(--accent); }
-  button { font: 600 12px "Segoe UI", sans-serif; padding: 6px 14px; border-radius: 8px; cursor: pointer;
-    background: transparent; color: var(--fg); border: 1px solid var(--line); }
-  button:hover { border-color: var(--accent); color: var(--accent); }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  button.primary:hover { color: var(--accent-ink); filter: brightness(1.08); }
-  #hkmsg { font-size: 12px; color: var(--muted); }
-  #hkmsg.ok { color: var(--accent); }
-  #hkmsg.bad { color: var(--red); }
+  .list .row { display: flex; align-items: center; gap: 12px; padding: 11px 15px; }
+  .list .row + .row { border-top: 1px solid var(--hairline); }
+  .label { display: flex; flex-direction: column; min-width: 0; }
+  .label .name { font-weight: 500; }
+  .label .sub { font-size: 12px; color: var(--text2); min-height: 17px; transition: color .2s; }
+  .label .sub.ok { color: var(--green); }
+  .label .sub.bad { color: var(--red); }
+  .ctl { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
-  footer { font-size: 12px; color: var(--faint); }
+  /* keycaps + buttons */
+  .keys { display: inline-flex; gap: 5px; }
+  kbd { font: 600 11px var(--font); padding: 3px 8px; border-radius: 6px; color: var(--text);
+    background: linear-gradient(#3b3b3e, #2f2f32); border: 1px solid rgba(255,255,255,.1);
+    border-bottom-color: rgba(0,0,0,.55); box-shadow: 0 1px 0 rgba(0,0,0,.45); }
+  .capturing kbd { color: var(--accent); border-color: var(--accent); }
+  .btn { font: 500 12px var(--font); padding: 4px 12px; border-radius: 7px; cursor: pointer; color: var(--text);
+    background: rgba(255,255,255,.1); border: 0; transition: background .15s, transform .1s; }
+  .btn:hover { background: rgba(255,255,255,.16); }
+  .btn:active { transform: scale(.96); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  @keyframes pulse { 50% { opacity: .35; } }
-  @media (prefers-reduced-motion: reduce) { .status.listening .dot { animation: none; } }
+  /* theme: swatches + rainbow + hue slider */
+  .swatches { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; justify-content: flex-end; }
+  .sw { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; background: var(--c);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+  .sw[aria-checked="true"] { outline: 2px solid var(--text); outline-offset: 2px; }
+  .sw.rainbow { background: conic-gradient(from 0deg, #ff5f57, #ffbd2e, #28c840, #22d3ee, #5e5ce6, #bf5af2, #ff5f57); }
+  .sliderrow { padding-top: 4px; }
+  #hue { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 5px; margin: 0;
+    background: var(--hue-track); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); cursor: pointer; transition: opacity .25s; }
+  #hue::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.55), 0 0 0 .5px rgba(0,0,0,.3); }
+
+  footer { font-size: 12px; color: var(--text3); text-align: center; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
 <main>
-  <header>
+  <header class="reveal">
     <div class="logo" aria-hidden="true"></div>
-    <h1>VTT</h1>
+    <div class="titles"><h1>VTT</h1><p>Voice to text, wherever you type</p></div>
     <span id="status" class="status" role="status"><span class="dot"></span><span id="statusText">Connecting</span></span>
   </header>
 
-  <section id="live" class="live" aria-label="Live transcript">
-    <label for="text">Live text</label>
+  <section id="live" class="card live reveal" aria-label="Live transcript">
+    <div class="glow" id="glow"></div>
+    <div class="cap">Live text</div>
     <div id="text" aria-live="polite"><span class="placeholder">Press your hotkey or click the floating logo, then start talking. Your words appear here as you speak.</span></div>
   </section>
 
-  <section class="hotkey" id="hotkeyRow">
-    <span class="title">Hotkey</span>
-    <span class="keys" id="keys"></span>
-    <button id="change" type="button">Change</button>
-    <button id="cancel" type="button" hidden>Cancel</button>
-    <span id="hkmsg" aria-live="polite"></span>
+  <section class="card list reveal">
+    <div class="row" id="hotkeyRow">
+      <div class="label"><span class="name">Hotkey</span><span class="sub" id="hkmsg" aria-live="polite"></span></div>
+      <div class="ctl">
+        <span class="keys" id="keys"></span>
+        <button id="change" class="btn" type="button">Change</button>
+        <button id="cancel" class="btn" type="button" hidden>Cancel</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="label"><span class="name">Accent color</span><span class="sub" id="thmsg" aria-live="polite"></span></div>
+      <div class="ctl"><div class="swatches" id="swatches" role="radiogroup" aria-label="Accent color"></div></div>
+    </div>
+    <div class="row sliderrow">
+      <input id="hue" type="range" min="0" max="360" step="1" value="48" aria-label="Pick any color along the rainbow">
+    </div>
   </section>
 
-  <section class="theme" aria-label="Color theme">
-    <span class="title">Theme</span>
-    <span class="swatches" id="swatches" role="group" aria-label="Preset colors"></span>
-    <label class="custom" title="Custom color"><input type="color" id="custom" aria-label="Custom color"></label>
-    <span id="thmsg" aria-live="polite"></span>
-  </section>
-
-  <footer>Your words are typed into whatever field has the cursor, as you speak. Closing this window quits VTT; minimizing is fine.</footer>
+  <footer class="reveal">Your words are typed into whatever field has the cursor, as you speak. Closing this window quits VTT; minimizing is fine.</footer>
 </main>
 
+<script src="/gsap.min.js"></script>
 <script>
 (() => {
   const LANG = "__LANG__";
   let hotkey = "__HOTKEY__";
+  const THEME0 = "__THEME_RAW__";                       // '#RRGGBB' or 'rainbow'
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-  // Edge/Chrome remember an app window's last size; keep this one compact.
-  try { if (window.outerWidth > 700 || window.outerHeight > 600) window.resizeTo(520, 520); } catch (_) {}
+  // GSAP drives the motion; it is skipped when missing or when the OS asks for reduced motion.
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const g = (window.gsap && !reduce) ? window.gsap : null;
 
-  const $ =(id) => document.getElementById(id);
-  const $status = $("status"), $statusText = $("statusText"), $text = $("text"), $live = $("live");
+  // Edge/Chrome remember an app window's last size; keep this one compact.
+  try { if (window.outerWidth > 760 || window.outerHeight > 700) window.resizeTo(540, 580); } catch (_) { /* not allowed here */ }
+
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+  const $status = $("status"), $statusText = $("statusText"), $text = $("text"), $live = $("live"), $glow = $("glow");
   const $keys = $("keys"), $change = $("change"), $cancel = $("cancel"), $hkmsg = $("hkmsg"), $row = $("hotkeyRow");
+  const $swatches = $("swatches"), $hue = $("hue"), $thmsg = $("thmsg");
+
+  /* ---------- motion helpers ---------- */
+  function pop(targets, stagger) {
+    if (g) g.fromTo(targets, { scale: 0.8, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(2.4)", stagger: stagger || 0 });
+  }
+  if (g) g.from(".reveal", { y: 14, opacity: 0, duration: 0.55, ease: "power3.out", stagger: 0.07, clearProps: "all" });
+
+  let pulse = null;
+  function listeningFx(on) {
+    if (!g) return;
+    if (on && !pulse) {
+      pulse = g.timeline({ repeat: -1, yoyo: true })
+        .fromTo($glow, { opacity: 0.2 }, { opacity: 1, duration: 0.85, ease: "sine.inOut" }, 0)
+        .fromTo("#status .dot", { scale: 1 }, { scale: 1.5, duration: 0.85, ease: "sine.inOut" }, 0);
+    } else if (!on && pulse) {
+      pulse.kill(); pulse = null;
+      g.to($glow, { opacity: 0, duration: 0.3 });
+      g.to("#status .dot", { scale: 1, duration: 0.3 });
+    }
+  }
 
   /* ---------- status + live text ---------- */
-  function setStatus(label, cls) { $statusText.textContent = label; $status.className = "status" + (cls ? " " + cls : ""); }
+  function setStatus(label, cls) {
+    $statusText.textContent = label;
+    $status.className = "status" + (cls ? " " + cls : "");
+    listeningFx(cls === "listening");
+  }
 
   function renderText(final, interim, placeholder) {
     $text.textContent = "";
@@ -136,7 +185,7 @@
   }
 
   /* ---------- live stream to VTT (typed into your active app as you talk) ---------- */
-  const join = (a, b) => !a ? b.trimStart() : (!b ? a : a.trimEnd() + " " + b.trimStart());
+  const join = (a, b) => (!a ? b.trimStart() : (!b ? a : a.trimEnd() + " " + b.trimStart()));
   let liveBusy = false, livePending = null;
 
   function sendLive(done) {
@@ -147,7 +196,7 @@
     if (liveBusy || !livePending) return;       // latest update wins; older ones are dropped
     liveBusy = true;
     const p = livePending; livePending = null;
-    try { await post("/live", p); } catch (_) {}
+    try { await post("/live", p); } catch (_) { /* VTT is gone; nothing to do */ }
     liveBusy = false;
     pumpLive();
   }
@@ -176,7 +225,7 @@
     rec.onerror = (e) => {
       lastError = e.error;
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        want = false; $live.classList.remove("listening");
+        want = false;
         setStatus("Mic blocked", "error");
         renderText("", "", "Allow microphone access for this window, then try again.");
         post("/result", { text: "", error: e.error });
@@ -186,11 +235,10 @@
       // Chrome/Edge end a continuous session after a pause; restart while still wanted.
       if (want) {
         finalText = join(finalText, interimText); interimText = "";
-        try { rec.start(); } catch (_) {}
+        try { rec.start(); } catch (_) { /* already restarting */ }
         return;
       }
       const text = join(finalText, interimText);
-      $live.classList.remove("listening");
       sendLive(true);                 // tell VTT to type the held-back last word too
       await drainLive();
       post("/result", { text, error: lastError === "no-speech" ? "" : lastError });
@@ -199,17 +247,24 @@
     };
 
     want = true;
-    $live.classList.add("listening");
     setStatus("Listening", "listening");
     renderText("", "", "Listening…");
     try { rec.start(); } catch (err) { setStatus("Error", "error"); post("/result", { text: "", error: String(err) }); }
   }
 
-  function end() { want = false; if (rec) { try { rec.stop(); } catch (_) {} } }
+  function end() { want = false; if (rec) { try { rec.stop(); } catch (_) { /* not running */ } } }
 
   /* ---------- hotkey display + capture ---------- */
   const PRETTY = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", space: "Space" };
-  const pretty = (k) => PRETTY[k] || (k.length === 1 ? k.toUpperCase() : k.toUpperCase());
+  const pretty = (k) => PRETTY[k] || k.toUpperCase();
+  const HK_DEFAULT = "Press to start and stop dictating";
+  let hkTimer = null;
+
+  function msg(text, cls) {
+    $hkmsg.textContent = text; $hkmsg.className = "sub" + (cls ? " " + cls : "");
+    clearTimeout(hkTimer);
+    if (cls) hkTimer = setTimeout(() => { $hkmsg.textContent = HK_DEFAULT; $hkmsg.className = "sub"; }, 3500);
+  }
 
   function showKeys(combo, capturing) {
     $keys.textContent = "";
@@ -223,7 +278,7 @@
     if (e.code === "Space") return "space";
     if (/^F([1-9]|1[0-2])$/.test(e.code)) return e.code.toLowerCase();
     if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
-    if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+    if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
     return null;
   }
 
@@ -236,8 +291,6 @@
   }
 
   let capturing = false;
-
-  function msg(text, cls) { $hkmsg.textContent = text; $hkmsg.className = cls || ""; }
 
   function stopCapture() {
     capturing = false;
@@ -256,12 +309,12 @@
 
   async function applyHotkey(value) {
     try {
-      const r = await post("/cmd", { type: "hotkey", value });
-      const j = await r.json();
+      const j = await (await post("/cmd", { type: "hotkey", value })).json();
       if (j.ok) { hotkey = j.hotkey; msg("Hotkey changed.", "ok"); }
       else msg(j.error || "Could not change the hotkey.", "bad");
     } catch (_) { msg("Lost connection to VTT.", "bad"); }
     stopCapture();
+    pop("#keys kbd", 0.05);
   }
 
   window.addEventListener("keydown", (e) => {
@@ -279,43 +332,109 @@
   $change.addEventListener("click", startCapture);
   $cancel.addEventListener("click", () => { msg("Cancelled.", ""); stopCapture(); });
   showKeys(hotkey, false);
+  msg(HK_DEFAULT, "");
 
-  /* ---------- color theme ---------- */
-  const THEMES = [["Gold", "#FFD928"], ["Cyan", "#22D3EE"], ["Green", "#4ADE80"], ["Purple", "#A78BFA"],
-                  ["Pink", "#F472B6"], ["Red", "#FF5A5A"], ["Orange", "#FB923C"], ["White", "#F5F5F5"]];
-  const $swatches = $("swatches"), $custom = $("custom"), $thmsg = $("thmsg");
+  /* ---------- color theme: presets, rainbow slider, rainbow cycle ---------- */
+  const PRESETS = [["Gold", "#FFD928"], ["Cyan", "#22D3EE"], ["Green", "#4ADE80"], ["Purple", "#A78BFA"],
+                   ["Pink", "#F472B6"], ["Red", "#FF5A5A"], ["Orange", "#FB923C"], ["White", "#F5F5F5"]];
 
-  function inkFor(hex) {                       // readable text colour on top of the accent
-    const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
-    return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#101010" : "#ffffff";
+  const toHex = (r, g_, b) => "#" + [r, g_, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+  function hsvToRgb(h, s, v) {                        // h: 0-360
+    const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+    const [r, g_, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return [(r + m) * 255, (g_ + m) * 255, (b + m) * 255];
+  }
+  function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+  function rgbToHue(r, g_, b) {
+    const mx = Math.max(r, g_, b), mn = Math.min(r, g_, b), d = mx - mn;
+    if (!d) return 0;
+    const h = mx === r ? ((g_ - b) / d) % 6 : mx === g_ ? (b - r) / d + 2 : (r - g_) / d + 4;
+    return (h * 60 + 360) % 360;
+  }
+  const inkFor = (hex) => { const [r, g_, b] = hexToRgb(hex); return 0.299 * r + 0.587 * g_ + 0.114 * b > 150 ? "#101010" : "#ffffff"; };
+
+  let accent = "#FFD928";
+  function setAccentNow(hex) {                        // no animation; used while dragging / cycling
+    accent = hex.toUpperCase();
+    root.style.setProperty("--accent", accent);
+    root.style.setProperty("--accent-ink", inkFor(accent));
+  }
+  function tweenAccent(hex) {                         // smooth cross-fade between two colours
+    if (!g) { setAccentNow(hex); return; }
+    const from = hexToRgb(accent), to = hexToRgb(hex), p = { r: from[0], g: from[1], b: from[2] };
+    g.to(p, { r: to[0], g: to[1], b: to[2], duration: 0.45, ease: "power2.out", overwrite: true,
+              onUpdate: () => setAccentNow(toHex(p.r, p.g, p.b)) });
   }
 
-  function applyTheme(hex) {
-    const css = document.documentElement.style;
-    css.setProperty("--accent", hex);
-    css.setProperty("--accent-ink", inkFor(hex));
-    $custom.value = hex.toLowerCase();
-    for (const b of $swatches.children) b.setAttribute("aria-pressed", String(b.dataset.hex.toLowerCase() === hex.toLowerCase()));
+  // Track behind the slider: every hue at the same saturation the slider produces
+  const SAT = 0.75;
+  root.style.setProperty("--hue-track", "linear-gradient(90deg," +
+    Array.from({ length: 13 }, (_, i) => toHex(...hsvToRgb(i * 30, SAT, 1))).join(",") + ")");
+
+  let rainbow = null;                                 // running rainbow cycle, if any
+  function startRainbow() {
+    stopRainbow();
+    if (reduce || !g) { setAccentNow("#FFD928"); return; }
+    const h = { v: (Date.now() / 1000 * 15 / 240 * 360) % 360 };     // same phase/speed as the floating logo
+    rainbow = g.to(h, { v: "+=360", duration: 16, ease: "none", repeat: -1,
+                        onUpdate: () => setAccentNow(toHex(...hsvToRgb(h.v % 360, 0.62, 1))) });
+  }
+  function stopRainbow() { if (rainbow) { rainbow.kill(); rainbow = null; } }
+
+  const nameOf = (value) => value === "rainbow" ? "Rainbow"
+    : (PRESETS.find(([, hex]) => hex.toLowerCase() === value.toLowerCase()) || [null])[0] || "Custom";
+
+  function markTheme(value) {
+    for (const b of $swatches.children) b.setAttribute("aria-checked", String(b.dataset.value.toLowerCase() === value.toLowerCase()));
+    $thmsg.textContent = nameOf(value);
   }
 
-  async function chooseTheme(hex) {
-    applyTheme(hex);
-    $thmsg.className = ""; $thmsg.textContent = "";
-    try {
-      const j = await (await post("/cmd", { type: "theme", value: hex })).json();
-      if (!j.ok) { $thmsg.className = "bad"; $thmsg.textContent = j.error || "Could not change the theme."; }
-    } catch (_) { $thmsg.className = "bad"; $thmsg.textContent = "Lost connection to VTT."; }
+  let themeTimer = null;
+  function sendTheme(value, now) {
+    clearTimeout(themeTimer);
+    const go = async () => {
+      try {
+        const j = await (await post("/cmd", { type: "theme", value })).json();
+        if (!j.ok) { $thmsg.textContent = j.error || "Could not change the theme."; }
+      } catch (_) { $thmsg.textContent = "Lost connection to VTT."; }
+    };
+    if (now) go(); else themeTimer = setTimeout(go, 140);   // dragging the slider: don't flood VTT
   }
 
-  for (const [name, hex] of THEMES) {
+  function chooseTheme(value, opts) {
+    const o = opts || {};
+    if (value === "rainbow") {
+      startRainbow();
+    } else {
+      stopRainbow();
+      if (o.live) setAccentNow(value); else tweenAccent(value);
+      if (!o.fromSlider) $hue.value = Math.round(rgbToHue(...hexToRgb(value)));
+    }
+    markTheme(value);
+    sendTheme(value, !o.live);
+  }
+
+  for (const [name, hex] of PRESETS) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "sw"; b.style.setProperty("--c", hex);
-    b.dataset.hex = hex; b.title = name; b.setAttribute("aria-label", name + " theme");
-    b.addEventListener("click", () => chooseTheme(hex));
+    b.dataset.value = hex; b.title = name; b.setAttribute("role", "radio"); b.setAttribute("aria-label", name);
+    b.addEventListener("click", () => { chooseTheme(hex); pop(b); });
     $swatches.appendChild(b);
   }
-  $custom.addEventListener("change", () => chooseTheme($custom.value));
-  applyTheme("__THEME__");
+  const rb = document.createElement("button");
+  rb.type = "button"; rb.className = "sw rainbow"; rb.dataset.value = "rainbow"; rb.title = "Rainbow (cycles through every color)";
+  rb.setAttribute("role", "radio"); rb.setAttribute("aria-label", "Rainbow");
+  rb.addEventListener("click", () => { chooseTheme("rainbow"); pop(rb); });
+  $swatches.appendChild(rb);
+
+  $hue.addEventListener("input", () => {
+    const hex = toHex(...hsvToRgb(Number($hue.value), SAT, 1));
+    chooseTheme(hex, { live: true, fromSlider: true });
+  });
+  $hue.addEventListener("change", () => sendTheme(accent, true));
+
+  if (THEME0 === "rainbow") { startRainbow(); markTheme("rainbow"); }
+  else { setAccentNow(THEME0); $hue.value = Math.round(rgbToHue(...hexToRgb(THEME0))); markTheme(THEME0); }
 
   /* ---------- connection to VTT ---------- */
   if (!SR) {
@@ -328,9 +447,9 @@
   es.onopen = () => { if (!want) setStatus("Ready", ""); };
   es.onerror = () => { setStatus("Reconnecting", "error"); };
   es.onmessage = (m) => {
-    const msgData = JSON.parse(m.data);
-    if (msgData.cmd === "start") begin(msgData.lang);
-    else if (msgData.cmd === "stop") end();
+    const data = JSON.parse(m.data);
+    if (data.cmd === "start") begin(data.lang);
+    else if (data.cmd === "stop") end();
   };
 })();
 </script>

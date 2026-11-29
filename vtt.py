@@ -34,8 +34,9 @@ ENGINE = os.environ.get("STT_ENGINE", "browser").strip().lower()
 MODEL = os.environ.get("MODEL", "gemini-2.0-flash")
 STT_LANG = os.environ.get("STT_LANG", "en-US")
 STT_PORT = int(os.environ.get("STT_PORT", "8765"))
-THEME = os.environ.get("THEME_COLOR", "#FFD928")   # accent colour for the logo, glow and window
-if not re.fullmatch(r"#[0-9a-fA-F]{6}", THEME):
+_THEME_RE = r"#[0-9a-fA-F]{6}|rainbow"
+THEME = os.environ.get("THEME_COLOR", "#FFD928")   # '#RRGGBB' or 'rainbow' (accent for logo, glow, window)
+if not re.fullmatch(_THEME_RE, THEME):
     THEME = "#FFD928"
 
 
@@ -80,7 +81,7 @@ def _make_engine():
 engine = _make_engine()
 overlay = GlaidoOverlay(on_click=lambda: _on_hotkey(), accent=THEME)
 tray = TrayIcon(on_quit=lambda: _quit())
-tray.set_theme(THEME)
+tray.set_theme(THEME if THEME.startswith("#") else "#FFD928")
 # Types the transcript into the active field word for word while you talk.
 typer = LiveTyper()
 
@@ -168,12 +169,12 @@ def _change_theme(value: str) -> dict:
     global THEME
 
     value = value.strip()
-    if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
-        return {"ok": False, "error": "Colour must look like #RRGGBB."}
+    if not re.fullmatch(_THEME_RE, value):
+        return {"ok": False, "error": "Colour must look like #RRGGBB, or 'rainbow'."}
 
-    THEME = value.upper()
+    THEME = value.upper() if value.startswith("#") else value
     overlay.set_theme(THEME)
-    tray.set_theme(THEME)
+    tray.set_theme(THEME if THEME.startswith("#") else "#FFD928")
     engine.theme = THEME
     try:
         _save_setting("THEME_COLOR", THEME)

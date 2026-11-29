@@ -25,6 +25,12 @@ from pathlib import Path
 PAGE_PATH = Path(__file__).resolve().parent.parent / "ui" / "stt.html"
 LOGO_PATH = PAGE_PATH.parent / "logo.png"
 
+# Static files the page loads: URL path -> (file, content type)
+ASSETS = {
+    "/logo.png": (LOGO_PATH, "image/png"),
+    "/gsap.min.js": (PAGE_PATH.parent / "gsap.min.js", "application/javascript; charset=utf-8"),
+}
+
 _BROWSER_CANDIDATES = [
     r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
     r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
@@ -90,7 +96,7 @@ class BrowserSTT:
         exe = _find_browser()
         if exe:
             self._browser_proc = subprocess.Popen(
-                [exe, f"--app={url}", "--window-size=520,520", "--window-position=40,40"],
+                [exe, f"--app={url}", "--window-size=540,580", "--window-position=40,40"],
             )
         else:
             webbrowser.open(url)
@@ -185,11 +191,13 @@ class BrowserSTT:
                         PAGE_PATH.read_text(encoding="utf-8")
                         .replace("__LANG__", engine.lang)
                         .replace("__HOTKEY__", engine.hotkey)
-                        .replace("__THEME__", engine.theme)
+                        .replace("__THEME_RAW__", engine.theme)  # '#RRGGBB' or 'rainbow'
+                        .replace("__THEME__", engine.theme if engine.theme.startswith("#") else "#FFD928")
                     )
                     self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
-                elif self.path == "/logo.png" and LOGO_PATH.is_file():
-                    self._send(200, LOGO_PATH.read_bytes(), "image/png")
+                elif self.path in ASSETS and ASSETS[self.path][0].is_file():
+                    asset, ctype = ASSETS[self.path]
+                    self._send(200, asset.read_bytes(), ctype)
                 elif self.path == "/events":
                     self._stream_events()
                 else:
