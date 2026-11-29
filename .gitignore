@@ -1,7 +1,12 @@
 # Secrets
 .env
 
+# Build output
+build/
+dist/
+
 # Python
 venv/
 __pycache__/
 *.pyc
+*.spec

@@ -17,7 +17,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-ROOT_DIR = Path(__file__).parent
+# When packaged as an exe, look for .env next to the exe, not in the temp unpack dir.
+ROOT_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env", override=True)
 
 from core.hotkey import HotkeyListener
@@ -63,6 +64,7 @@ def _make_engine():
     from core.browser_stt import BrowserSTT
 
     engine = BrowserSTT(port=STT_PORT, lang=STT_LANG)
+    engine.hotkey = HOTKEY
     engine.serve()
     engine.open_browser()
     return engine
@@ -128,6 +130,58 @@ def _on_hotkey():
 
 
 hotkey = HotkeyListener(HOTKEY, _on_hotkey)
+
+
+def _save_hotkey(value: str):
+    """Persist the hotkey so it survives a restart."""
+    from dotenv import set_key
+
+    env_file = ROOT_DIR / ".env"
+    env_file.touch(exist_ok=True)
+    set_key(str(env_file), "HOTKEY", value)
+
+
+def _change_hotkey(value: str) -> dict:
+    """Swap the global hotkey live. Returns the reply sent back to the page."""
+    global hotkey, HOTKEY
+
+    parts = [p.strip() for p in value.lower().split("+") if p.strip()]
+    if not parts:
+        return {"ok": False, "error": "No keys received."}
+
+    combo = "+".join(parts)
+    candidate = HotkeyListener(combo, _on_hotkey)
+    if len(candidate._target) != len(parts):
+        return {"ok": False, "error": "One of those keys isn't supported."}
+
+    hotkey.stop()
+    candidate.start()
+    hotkey = candidate
+    HOTKEY = combo
+    engine.hotkey = combo
+    try:
+        _save_hotkey(combo)
+    except OSError as exc:
+        return {"ok": True, "hotkey": combo, "error": f"Changed, but could not save to .env: {exc}"}
+    return {"ok": True, "hotkey": combo}
+
+
+def _on_stt_command(cmd: dict) -> dict:
+    """Commands from the VTT window."""
+    kind = cmd.get("type")
+    if kind == "capture":
+        # While the window is capturing a new hotkey, don't let keypresses trigger recording.
+        hotkey.paused = bool(cmd.get("on"))
+        return {"ok": True}
+    if kind == "hotkey":
+        return _change_hotkey(str(cmd.get("value", "")))
+    return {"ok": False, "error": "Unknown command."}
+
+
+if ENGINE != "gemini":
+    engine.on_command = _on_stt_command
+    # Closing the VTT window quits the app (the floating logo goes with it).
+    engine.on_closed = _quit
 
 
 def main():

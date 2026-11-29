@@ -5,50 +5,120 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VTT — Speech</title>
 <style>
-  :root { color-scheme: dark; --bg:#0d0d0d; --fg:#f0f0f0; --muted:#888; --accent:#c9ff4f; --amber:#ffb347; --red:#ff4f4f; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px "Segoe UI", system-ui, sans-serif; }
-  main { box-sizing:border-box; height:100%; padding:16px; display:flex; flex-direction:column; gap:10px; }
-  .row { display:flex; align-items:center; gap:10px; }
-  .dot { width:10px; height:10px; border-radius:50%; background:var(--muted); flex:none; }
-  .dot.listening { background:var(--accent); animation:pulse 1s ease-in-out infinite; }
-  .dot.error { background:var(--red); }
-  #state { font-weight:600; letter-spacing:.06em; text-transform:uppercase; font-size:12px; }
-  #text { flex:1; overflow:auto; color:var(--muted); line-height:1.4; word-break:break-word; }
-  #hint { font-size:12px; color:#555; }
-  @keyframes pulse { 50% { opacity:.35; } }
-  @media (prefers-reduced-motion: reduce) { .dot.listening { animation:none; } }
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0b; --panel: #151515; --line: #2a2a2a;
+    --fg: #f0f0f0; --muted: #8a8a8a; --faint: #555;
+    --accent: #ffd928; --accent-ink: #1a1500; --red: #ff5a5a; --amber: #ffb347;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 14px; }
+
+  header { display: flex; align-items: center; gap: 12px; }
+  header img { height: 28px; width: auto; display: block; }
+  header h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .04em; }
+  .status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
+    font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .status.listening { color: var(--accent); border-color: #5c4d00; }
+  .status.listening .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1s ease-in-out infinite; }
+  .status.sent { color: var(--accent); }
+  .status.sent .dot { background: var(--accent); }
+  .status.error { color: var(--red); border-color: #5a2222; }
+  .status.error .dot { background: var(--red); }
+
+  .live { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .live label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; }
+  #text { flex: 1; overflow-y: auto; font-size: 18px; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
+  #text .final { color: var(--fg); }
+  #text .interim { color: var(--muted); }
+  #text .placeholder { color: var(--faint); font-size: 14px; }
+  .live.listening { border-color: #5c4d00; box-shadow: 0 0 0 1px #3a3000, 0 0 24px -8px var(--accent); }
+
+  .hotkey { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hotkey .title { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-right: 2px; }
+  .keys { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  kbd { font: 600 12px "Segoe UI", sans-serif; padding: 3px 9px; border-radius: 6px;
+    background: #1d1d1d; border: 1px solid var(--line); border-bottom-width: 2px; color: var(--fg); }
+  .capturing kbd { border-color: var(--accent); color: var(--accent); }
+  button { font: 600 12px "Segoe UI", sans-serif; padding: 6px 14px; border-radius: 8px; cursor: pointer;
+    background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.primary:hover { color: var(--accent-ink); filter: brightness(1.08); }
+  #hkmsg { font-size: 12px; color: var(--muted); }
+  #hkmsg.ok { color: var(--accent); }
+  #hkmsg.bad { color: var(--red); }
+
+  footer { font-size: 12px; color: var(--faint); }
+
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .status.listening .dot { animation: none; } }
 </style>
 </head>
 <body>
 <main>
-  <div class="row"><span id="dot" class="dot"></span><span id="state">Connecting…</span></div>
-  <div id="text" aria-live="polite"></div>
-  <div id="hint">Keep this window open. Press your VTT hotkey to start and stop.</div>
+  <header>
+    <img src="/logo.png" alt="" onerror="this.remove()">
+    <h1>VTT</h1>
+    <span id="status" class="status" role="status"><span class="dot"></span><span id="statusText">Connecting</span></span>
+  </header>
+
+  <section id="live" class="live" aria-label="Live transcript">
+    <label for="text">Live text</label>
+    <div id="text" aria-live="polite"><span class="placeholder">Press your hotkey or click the floating logo, then start talking. Your words appear here as you speak.</span></div>
+  </section>
+
+  <section class="hotkey" id="hotkeyRow">
+    <span class="title">Hotkey</span>
+    <span class="keys" id="keys"></span>
+    <button id="change" type="button">Change</button>
+    <button id="cancel" type="button" hidden>Cancel</button>
+    <span id="hkmsg" aria-live="polite"></span>
+  </section>
+
+  <footer>Closing this window quits VTT. Minimize it to keep it running.</footer>
 </main>
+
 <script>
 (() => {
   const LANG = "__LANG__";
+  let hotkey = "__HOTKEY__";
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const $dot = document.getElementById("dot");
-  const $state = document.getElementById("state");
-  const $text = document.getElementById("text");
 
+  // Edge/Chrome remember an app window's last size; keep this one compact.
+  try { if (window.outerWidth > 700 || window.outerHeight > 600) window.resizeTo(520, 470); } catch (_) {}
+
+  const $ =(id) => document.getElementById(id);
+  const $status = $("status"), $statusText = $("statusText"), $text = $("text"), $live = $("live");
+  const $keys = $("keys"), $change = $("change"), $cancel = $("cancel"), $hkmsg = $("hkmsg"), $row = $("hotkeyRow");
+
+  /* ---------- status + live text ---------- */
+  function setStatus(label, cls) { $statusText.textContent = label; $status.className = "status" + (cls ? " " + cls : ""); }
+
+  function renderText(final, interim, placeholder) {
+    $text.textContent = "";
+    if (!final && !interim) {
+      if (placeholder) { const p = document.createElement("span"); p.className = "placeholder"; p.textContent = placeholder; $text.appendChild(p); }
+      return;
+    }
+    const f = document.createElement("span"); f.className = "final"; f.textContent = final;
+    const i = document.createElement("span"); i.className = "interim"; i.textContent = interim;
+    $text.append(f, i);
+    $text.scrollTop = $text.scrollHeight;
+  }
+
+  function post(url, payload) {
+    return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  }
+
+  /* ---------- speech recognition ---------- */
   let rec = null, want = false, finalText = "", interimText = "", lastError = "";
-
-  function show(state, cls, text) {
-    $state.textContent = state;
-    $dot.className = "dot" + (cls ? " " + cls : "");
-    if (text !== undefined) $text.textContent = text;
-  }
-
-  function post(payload) {
-    return fetch("/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-  }
-
-  if (!SR) {
-    show("Unsupported browser", "error", "This browser has no Web Speech API. Use Microsoft Edge or Google Chrome.");
-    return;
-  }
 
   function begin(lang) {
     finalText = ""; interimText = ""; lastError = "";
@@ -63,40 +133,123 @@
         const t = e.results[i][0].transcript;
         if (e.results[i].isFinal) finalText += t; else interimText += t;
       }
-      $text.textContent = (finalText + interimText).trim();
+      renderText(finalText, interimText);
     };
     rec.onerror = (e) => {
       lastError = e.error;
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        want = false;
-        show("Mic blocked", "error", "Allow microphone access for this page, then try again.");
-        post({ text: "", error: e.error });
+        want = false; $live.classList.remove("listening");
+        setStatus("Mic blocked", "error");
+        renderText("", "", "Allow microphone access for this window, then try again.");
+        post("/result", { text: "", error: e.error });
       }
     };
     rec.onend = () => {
-      // Chrome ends a continuous session after a pause; restart while still wanted.
+      // Chrome/Edge end a continuous session after a pause; restart while still wanted.
       if (want) { try { rec.start(); } catch (_) {} return; }
-      post({ text: (finalText + interimText).trim(), error: lastError === "no-speech" ? "" : lastError });
-      show("Ready", "", "");
+      const text = (finalText + interimText).trim();
+      $live.classList.remove("listening");
+      post("/result", { text, error: lastError === "no-speech" ? "" : lastError });
+      if (text) { setStatus("Sent to cursor", "sent"); renderText(text, "", ""); }
+      else { setStatus("Ready", ""); renderText("", "", "Didn't catch anything. Try again."); }
     };
 
     want = true;
-    show("Listening", "listening", "");
-    try { rec.start(); } catch (err) { show("Error", "error", String(err)); post({ text: "", error: String(err) }); }
+    $live.classList.add("listening");
+    setStatus("Listening", "listening");
+    renderText("", "", "Listening…");
+    try { rec.start(); } catch (err) { setStatus("Error", "error"); post("/result", { text: "", error: String(err) }); }
   }
 
-  function end() {
-    want = false;
-    if (rec) { try { rec.stop(); } catch (_) {} }
+  function end() { want = false; if (rec) { try { rec.stop(); } catch (_) {} } }
+
+  /* ---------- hotkey display + capture ---------- */
+  const PRETTY = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", space: "Space" };
+  const pretty = (k) => PRETTY[k] || (k.length === 1 ? k.toUpperCase() : k.toUpperCase());
+
+  function showKeys(combo, capturing) {
+    $keys.textContent = "";
+    $row.classList.toggle("capturing", !!capturing);
+    const parts = combo.split("+").filter(Boolean);
+    if (!parts.length) { const k = document.createElement("kbd"); k.textContent = "Press keys…"; $keys.appendChild(k); return; }
+    for (const p of parts) { const k = document.createElement("kbd"); k.textContent = pretty(p); $keys.appendChild(k); }
+  }
+
+  function keyName(e) {
+    if (e.code === "Space") return "space";
+    if (/^F([1-9]|1[0-2])$/.test(e.code)) return e.code.toLowerCase();
+    if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+    if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+    return null;
+  }
+
+  function comboFrom(e) {
+    const mods = [];
+    if (e.ctrlKey) mods.push("ctrl");
+    if (e.altKey) mods.push("alt");
+    if (e.shiftKey) mods.push("shift");
+    return { mods, key: keyName(e) };
+  }
+
+  let capturing = false;
+
+  function msg(text, cls) { $hkmsg.textContent = text; $hkmsg.className = cls || ""; }
+
+  function stopCapture() {
+    capturing = false;
+    $change.hidden = false; $cancel.hidden = true;
+    showKeys(hotkey, false);
+    post("/cmd", { type: "capture", on: false });
+  }
+
+  function startCapture() {
+    capturing = true;
+    $change.hidden = true; $cancel.hidden = false;
+    showKeys("", true);
+    msg("Press the new hotkey. Esc cancels.", "");
+    post("/cmd", { type: "capture", on: true });
+  }
+
+  async function applyHotkey(value) {
+    try {
+      const r = await post("/cmd", { type: "hotkey", value });
+      const j = await r.json();
+      if (j.ok) { hotkey = j.hotkey; msg("Hotkey changed.", "ok"); }
+      else msg(j.error || "Could not change the hotkey.", "bad");
+    } catch (_) { msg("Lost connection to VTT.", "bad"); }
+    stopCapture();
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (!capturing) return;
+    e.preventDefault();
+    if (e.key === "Escape") { msg("Cancelled.", ""); stopCapture(); return; }
+    const { mods, key } = comboFrom(e);
+    showKeys(mods.concat(key ? [key] : []).join("+"), true);
+    if (!key) return;                       // only modifiers so far; keep waiting
+    const isF = key.startsWith("f") && key.length > 1;
+    if (!mods.length && !isF) { msg("Add Ctrl, Alt or Shift (or use an F-key).", "bad"); return; }
+    applyHotkey(mods.concat(key).join("+"));
+  });
+
+  $change.addEventListener("click", startCapture);
+  $cancel.addEventListener("click", () => { msg("Cancelled.", ""); stopCapture(); });
+  showKeys(hotkey, false);
+
+  /* ---------- connection to VTT ---------- */
+  if (!SR) {
+    setStatus("Unsupported browser", "error");
+    renderText("", "", "This browser has no Web Speech API. Use Microsoft Edge or Google Chrome.");
+    return;
   }
 
   const es = new EventSource("/events");
-  es.onopen = () => show("Ready", "", "");
-  es.onerror = () => show("Disconnected", "error", "Lost connection to VTT. Start vtt.py again.");
+  es.onopen = () => { if (!want) setStatus("Ready", ""); };
+  es.onerror = () => { setStatus("Reconnecting", "error"); };
   es.onmessage = (m) => {
-    const msg = JSON.parse(m.data);
-    if (msg.cmd === "start") begin(msg.lang);
-    else if (msg.cmd === "stop") end();
+    const msgData = JSON.parse(m.data);
+    if (msgData.cmd === "start") begin(msgData.lang);
+    else if (msgData.cmd === "stop") end();
   };
 })();
 </script>

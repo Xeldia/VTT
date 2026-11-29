@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PAGE_PATH = Path(__file__).resolve().parent.parent / "ui" / "stt.html"
+LOGO_PATH = PAGE_PATH.parent / "logo.png"
 
 _BROWSER_CANDIDATES = [
     r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
@@ -58,6 +59,15 @@ class BrowserSTT:
         self._server: ThreadingHTTPServer | None = None
         self._browser_proc = None
 
+        # Shown in the page; kept in sync by vtt.py when it changes
+        self.hotkey = "ctrl+alt+space"
+        # on_command(dict) -> dict, called when the page sends a command (e.g. change hotkey)
+        self.on_command = None
+        # on_closed(), called when the page has been closed (and did not come back)
+        self.on_closed = None
+        self._ever_connected = False
+        self._close_timer: threading.Timer | None = None
+
     # ── Public API ───────────────────────────────────
 
     @property
@@ -77,7 +87,7 @@ class BrowserSTT:
         exe = _find_browser()
         if exe:
             self._browser_proc = subprocess.Popen(
-                [exe, f"--app={url}", "--window-size=380,200", "--window-position=40,40"],
+                [exe, f"--app={url}", "--window-size=520,470", "--window-position=40,40"],
             )
         else:
             webbrowser.open(url)
@@ -120,6 +130,29 @@ class BrowserSTT:
         if self._server:
             self._server.shutdown()
 
+    def _client_added(self, q: queue.Queue):
+        with self._clients_lock:
+            self._clients.append(q)
+            self._ever_connected = True
+            if self._close_timer:
+                self._close_timer.cancel()
+                self._close_timer = None
+
+    def _client_removed(self, q: queue.Queue):
+        with self._clients_lock:
+            if q in self._clients:
+                self._clients.remove(q)
+            # A page reload reconnects within a second or two (EventSource retries after ~3s); only a page that
+            # stays gone counts as closed.
+            if not self._clients and self._ever_connected and self.on_closed:
+                self._close_timer = threading.Timer(5.0, self._fire_closed)
+                self._close_timer.daemon = True
+                self._close_timer.start()
+
+    def _fire_closed(self):
+        if not self.connected and self.on_closed:
+            self.on_closed()
+
     # ── Internals ────────────────────────────────────
 
     def _broadcast(self, message: dict):
@@ -145,15 +178,21 @@ class BrowserSTT:
 
             def do_GET(self):
                 if self.path in ("/", "/index.html"):
-                    html = PAGE_PATH.read_text(encoding="utf-8").replace("__LANG__", engine.lang)
+                    html = (
+                        PAGE_PATH.read_text(encoding="utf-8")
+                        .replace("__LANG__", engine.lang)
+                        .replace("__HOTKEY__", engine.hotkey)
+                    )
                     self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+                elif self.path == "/logo.png" and LOGO_PATH.is_file():
+                    self._send(200, LOGO_PATH.read_bytes(), "image/png")
                 elif self.path == "/events":
                     self._stream_events()
                 else:
                     self._send(404, b"not found")
 
             def do_POST(self):
-                if self.path != "/result":
+                if self.path not in ("/result", "/cmd"):
                     self._send(404, b"not found")
                     return
                 length = int(self.headers.get("Content-Length") or 0)
@@ -162,8 +201,18 @@ class BrowserSTT:
                 except json.JSONDecodeError:
                     self._send(400, b"bad json")
                     return
-                engine._result_q.put({"text": data.get("text", ""), "error": data.get("error", "")})
-                self._send(204, b"")
+
+                if self.path == "/result":
+                    engine._result_q.put({"text": data.get("text", ""), "error": data.get("error", "")})
+                    self._send(204, b"")
+                    return
+
+                # /cmd: page asks VTT to do something (e.g. change the hotkey)
+                try:
+                    reply = engine.on_command(data) if engine.on_command else {"ok": False, "error": "not supported"}
+                except Exception as exc:
+                    reply = {"ok": False, "error": str(exc)}
+                self._send(200, json.dumps(reply).encode("utf-8"), "application/json")
 
             def _stream_events(self):
                 self.send_response(200)
@@ -173,23 +222,20 @@ class BrowserSTT:
                 self.end_headers()
 
                 q: queue.Queue = queue.Queue()
-                with engine._clients_lock:
-                    engine._clients.append(q)
+                engine._client_added(q)
                 try:
                     self.wfile.write(b": hello\n\n")
                     self.wfile.flush()
                     while True:
                         try:
-                            msg = q.get(timeout=10)
+                            msg = q.get(timeout=2)
                             self.wfile.write(f"data: {msg}\n\n".encode("utf-8"))
                         except queue.Empty:
                             self.wfile.write(b": ping\n\n")  # keep-alive
                         self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError, OSError):
+                except OSError:  # page closed (BrokenPipe / ConnectionReset are OSErrors)
                     pass
                 finally:
-                    with engine._clients_lock:
-                        if q in engine._clients:
-                            engine._clients.remove(q)
+                    engine._client_removed(q)
 
         return Handler

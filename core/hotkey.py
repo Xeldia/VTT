@@ -60,6 +60,8 @@ class HotkeyListener:
         self._listener = None
         self._last_trigger = 0.0
         self._lock = threading.Lock()
+        # While True (e.g. the user is picking a new hotkey) presses never trigger.
+        self.paused = False
 
     def start(self):
         """Start listening in a background thread."""
@@ -93,7 +95,7 @@ class HotkeyListener:
         canon = self._canonical(key)
         with self._lock:
             self._pressed.add(canon)
-            if self._target and self._target.issubset(self._pressed):
+            if not self.paused and self._target and self._target.issubset(self._pressed):
                 now = time.monotonic()
                 if now - self._last_trigger >= self.DEBOUNCE_SECS:
                     self._last_trigger = now

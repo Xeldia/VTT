@@ -1,133 +1,206 @@
 """
-VTT — floating button + status pill
+VTT — floating logo
 
-Idle: a small round mic button sits bottom-center, just above the taskbar.
+The VT logo floats bottom-center, just above the taskbar.
 
-        ( 🎙 )
+  idle        mostly see-through (brightens a little on hover)
+  listening   fully visible with a pulsing yellow glow
+  processing  fully visible with a slower amber glow
+  done        a bright flash, then fades back to see-through
+  error       red glow, then fades back
 
-Click it (or press the hotkey) and it grows into a status pill:
+Click the logo (or press the hotkey) to start / stop.
 
-  ╭──────────────────────────────────────────╮
-  │  ●  LISTENING                ▁▃▅▃▁       │
-  ╰──────────────────────────────────────────╯
-
-Black background · Neon lime (#C9FF4F). Click the pill again to stop.
-States: idle → listening → processing → done / error → idle
-
-The window is marked WS_EX_NOACTIVATE, so clicking it never takes keyboard
-focus away from the app you are typing in (the text is pasted there).
+It is a Windows "layered" window drawn with per-pixel alpha, so the logo and
+its glow blend smoothly into whatever is behind them. It is also marked
+WS_EX_NOACTIVATE: clicking it never steals keyboard focus from the app you
+are typing in (the text is pasted there).
 """
 
+import ctypes
 import math
 import os
-import random
 import threading
+import time
 import tkinter as tk
 from ctypes import wintypes
-import ctypes
+from pathlib import Path
 
-# ── Palette ──────────────────────────────────────────
-BG_PILL = "#0D0D0D"
-ACCENT_GREEN = "#C9FF4F"
-ACCENT_AMBER = "#FFB347"
-ACCENT_RED = "#FF4F4F"
-ACCENT_GRAY = "#555555"
-TEXT_COLOR = "#FFFFFF"
-RING_IDLE = "#3A5200"
+from PIL import Image, ImageChops, ImageFilter
 
-# ── Geometry ─────────────────────────────────────────
-PILL_W = 300
-PILL_H = 54
-RADIUS = 27
-BTN_SIZE = 48
-GAP_ABOVE_TASKBAR = 10
+LOGO_PATH = Path(__file__).resolve().parent / "logo.png"
 
-# ── Waveform bars ────────────────────────────────────
-BAR_COUNT = 5
-BAR_W = 5
-BAR_GAP = 4
-BAR_MAX_H = 22
-BAR_MIN_H = 4
+# ── Look ─────────────────────────────────────────────
+LOGO_W = 84            # logo width in px
+GLOW_PAD = 34          # room around the logo for the glow
+GAP_ABOVE_TASKBAR = 6
 
-# Colour made transparent by Windows so the corners look round
-_CHROMA = "#010101"
+IDLE_OPACITY = 0.30
+HOVER_OPACITY = 0.75
+
+COLOR_YELLOW = (255, 217, 40)
+COLOR_AMBER = (255, 179, 71)
+COLOR_RED = (255, 79, 79)
+
+TICK_MS = 33           # ~30 fps
 
 # ── Win32 constants ──────────────────────────────────
 _GWL_EXSTYLE = -20
+_WS_EX_LAYERED = 0x00080000
 _WS_EX_NOACTIVATE = 0x08000000
 _WS_EX_TOOLWINDOW = 0x00000080  # keeps it out of Alt+Tab and the taskbar
 _GA_ROOT = 2
-_SWP_FLAGS = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
+_ULW_ALPHA = 0x00000002
+_AC_SRC_OVER = 0x00
+_AC_SRC_ALPHA = 0x01
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOACTIVATE = 0x0010
+_SWP_FRAMECHANGED = 0x0020
+_HWND_TOPMOST = -1
 _SPI_GETWORKAREA = 0x0030
 
 
-def _make_non_activating(root: tk.Tk):
-    """Stop clicks on this window from stealing keyboard focus."""
-    if os.name != "nt":
-        return
-    try:
-        user32 = ctypes.windll.user32
-        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-        user32.GetAncestor.restype = wintypes.HWND
-        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-        user32.GetWindowLongW.restype = ctypes.c_long
-        user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-        user32.SetWindowLongW.restype = ctypes.c_long
-        user32.SetWindowPos.argtypes = [
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class _BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", _BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+class _BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
+        ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte),
+    ]
+
+
+class _LayeredWindow:
+    """Wraps a Tk toplevel's HWND and pushes premultiplied BGRA frames to it."""
+
+    def __init__(self, tk_root: tk.Tk, width: int, height: int):
+        self.w, self.h = width, height
+        u32, g32 = ctypes.windll.user32, ctypes.windll.gdi32
+        self._u32, self._g32 = u32, g32
+
+        u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        u32.GetAncestor.restype = wintypes.HWND
+        u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.GetWindowLongW.restype = ctypes.c_long
+        u32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        u32.SetWindowLongW.restype = ctypes.c_long
+        u32.SetWindowPos.argtypes = [
             wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
             ctypes.c_int, ctypes.c_int, wintypes.UINT,
         ]
+        u32.GetDC.argtypes = [wintypes.HWND]
+        u32.GetDC.restype = wintypes.HDC
+        u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        u32.UpdateLayeredWindow.argtypes = [
+            wintypes.HWND, wintypes.HDC, ctypes.POINTER(wintypes.POINT), ctypes.POINTER(wintypes.SIZE),
+            wintypes.HDC, ctypes.POINTER(wintypes.POINT), wintypes.COLORREF,
+            ctypes.POINTER(_BLENDFUNCTION), wintypes.DWORD,
+        ]
+        g32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        g32.CreateCompatibleDC.restype = wintypes.HDC
+        g32.CreateDIBSection.argtypes = [
+            wintypes.HDC, ctypes.POINTER(_BITMAPINFO), wintypes.UINT,
+            ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD,
+        ]
+        g32.CreateDIBSection.restype = wintypes.HBITMAP
+        g32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        g32.SelectObject.restype = wintypes.HGDIOBJ
 
-        root.update_idletasks()
-        hwnd = user32.GetAncestor(root.winfo_id(), _GA_ROOT) or root.winfo_id()
-        style = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
-        user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, style | _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW)
-        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, _SWP_FLAGS)
-    except Exception:
-        pass
+        tk_root.update_idletasks()
+        self.hwnd = u32.GetAncestor(tk_root.winfo_id(), _GA_ROOT) or tk_root.winfo_id()
+        style = u32.GetWindowLongW(self.hwnd, _GWL_EXSTYLE)
+        u32.SetWindowLongW(
+            self.hwnd, _GWL_EXSTYLE,
+            style | _WS_EX_LAYERED | _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW,
+        )
+        u32.SetWindowPos(
+            self.hwnd, None, 0, 0, 0, 0,
+            _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE | _SWP_FRAMECHANGED,
+        )
+
+        # One reusable 32-bit top-down DIB the size of the window
+        screen_dc = u32.GetDC(None)
+        self._mem_dc = g32.CreateCompatibleDC(screen_dc)
+        info = _BITMAPINFO()
+        info.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        info.bmiHeader.biWidth = width
+        info.bmiHeader.biHeight = -height  # negative = top-down
+        info.bmiHeader.biPlanes = 1
+        info.bmiHeader.biBitCount = 32
+        info.bmiHeader.biCompression = 0  # BI_RGB
+        self._bits = ctypes.c_void_p()
+        self._dib = g32.CreateDIBSection(screen_dc, ctypes.byref(info), 0, ctypes.byref(self._bits), None, 0)
+        g32.SelectObject(self._mem_dc, self._dib)
+        u32.ReleaseDC(None, screen_dc)
+
+    def present(self, bgra_premultiplied: bytes, x: int, y: int):
+        ctypes.memmove(self._bits, bgra_premultiplied, self.w * self.h * 4)
+        screen_dc = self._u32.GetDC(None)
+        blend = _BLENDFUNCTION(_AC_SRC_OVER, 0, 255, _AC_SRC_ALPHA)
+        self._u32.UpdateLayeredWindow(
+            self.hwnd, screen_dc, ctypes.byref(wintypes.POINT(x, y)),
+            ctypes.byref(wintypes.SIZE(self.w, self.h)), self._mem_dc,
+            ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(blend), _ULW_ALPHA,
+        )
+        self._u32.ReleaseDC(None, screen_dc)
+
+    def keep_on_top(self):
+        self._u32.SetWindowPos(
+            self.hwnd, wintypes.HWND(_HWND_TOPMOST), 0, 0, 0, 0,
+            _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE,
+        )
 
 
 def _work_area(root: tk.Tk) -> tuple[int, int, int, int]:
     """Screen area not covered by the taskbar: (left, top, right, bottom)."""
-    if os.name == "nt":
-        try:
-            rect = wintypes.RECT()
-            if ctypes.windll.user32.SystemParametersInfoW(_SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
-                return rect.left, rect.top, rect.right, rect.bottom
-        except Exception:
-            pass
+    try:
+        rect = wintypes.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(_SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
+            return rect.left, rect.top, rect.right, rect.bottom
+    except Exception:
+        pass
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 48
 
 
 class GlaidoOverlay:
     """
-    Floating mic button / status pill, controlled from any thread via set_state().
+    Floating logo, controlled from any thread via set_state().
 
-    States:
-        'idle'        — small round mic button (also accepts 'hidden')
-        'listening'   — green dot + "LISTENING" + animated bars
-        'processing'  — amber dot + "THINKING..." + slow bars
-        'done'        — green "DONE" → back to the button after 1 s
-        'error'       — red "ERROR" → back to the button after 2 s
-
-    on_click: called (on a worker thread) when the button or pill is clicked.
+    States: 'idle' (also 'hidden'), 'listening', 'processing', 'done', 'error'
+    on_click: called (on a worker thread) when the logo is clicked.
     """
 
     def __init__(self, on_click=None):
         self._on_click = on_click
         self._state = "idle"
-        self._mode = None  # 'button' or 'pill'
         self._root = None
-        self._canvas = None
-        self._anim_id = None
-        self._phase = 0.0
-        self._bar_phases = [i * 0.6 for i in range(BAR_COUNT)]
-        self._dot_alpha = 1.0
-        self._dot_dir = -1
-        self._tick_interval = 45
+        self._win = None
+        self._pos = (0, 0)
+        self._hover = False
 
-        # Canvas item ids for the current mode
-        self._ids = {}
+        # Eased display values
+        self._opacity = IDLE_OPACITY
+        self._glow = 0.0
+        self._color = COLOR_YELLOW
+        self._last_key = None
+
+        self._base = None
+        self._logo_mask = None
+        self._glow_mask = None
+        self._hit_layer = None
+        self._size = (0, 0)
 
     # ── Public API ───────────────────────────────────
 
@@ -149,116 +222,63 @@ class GlaidoOverlay:
 
     # ── Construction ─────────────────────────────────
 
+    def _load_assets(self):
+        logo = Image.open(LOGO_PATH).convert("RGBA")
+        h = round(LOGO_W * logo.height / logo.width)
+        logo = logo.resize((LOGO_W, h), Image.LANCZOS)
+
+        w_win, h_win = LOGO_W + 2 * GLOW_PAD, h + 2 * GLOW_PAD
+        self._size = (w_win, h_win)
+
+        self._base = Image.new("RGBA", self._size, COLOR_YELLOW + (0,))
+        self._base.alpha_composite(logo, (GLOW_PAD, GLOW_PAD))
+        self._logo_mask = self._base.getchannel("A")
+
+        # Soft halo: a wide blur plus a tight blur of the logo shape
+        wide = self._logo_mask.filter(ImageFilter.GaussianBlur(14)).point(lambda v: min(255, int(v * 1.7)))
+        tight = self._logo_mask.filter(ImageFilter.GaussianBlur(5)).point(lambda v: min(255, int(v * 0.9)))
+        self._glow_mask = ImageChops.add(wide, tight)
+
+        # Windows lets clicks fall through zero-alpha pixels. A ~1% opaque backing
+        # over the logo box (invisible) keeps the whole logo clickable.
+        self._hit_layer = Image.new("RGBA", self._size, (0, 0, 0, 0))
+        self._hit_layer.paste((0, 0, 0, 3), (GLOW_PAD, GLOW_PAD, GLOW_PAD + LOGO_W, GLOW_PAD + h))
+
     def _build(self):
         root = self._root
+        self._load_assets()
+        w, h = self._size
 
-        # Borderless, always on top, transparent corners
         root.withdraw()
         root.overrideredirect(True)
         root.attributes("-topmost", True)
-        root.attributes("-transparentcolor", _CHROMA)
-        root.configure(bg=_CHROMA)
         root.resizable(False, False)
+        root.config(cursor="hand2")
 
-        self._canvas = tk.Canvas(
-            root, width=BTN_SIZE, height=BTN_SIZE, bg=_CHROMA, highlightthickness=0,
-        )
-        self._canvas.pack()
-        self._canvas.bind("<Button-1>", self._handle_click)
-        self._canvas.bind("<Enter>", lambda e: self._hover(True))
-        self._canvas.bind("<Leave>", lambda e: self._hover(False))
-
-        _make_non_activating(root)
-        self._apply_state("idle")
+        left, _top, right, bottom = _work_area(root)
+        x = left + (right - left - w) // 2
+        y = bottom - h - GAP_ABOVE_TASKBAR + GLOW_PAD // 2   # glow margin may overlap the taskbar edge
+        self._pos = (x, y)
+        root.geometry(f"{w}x{h}+{x}+{y}")
         root.deiconify()
+
+        self._win = _LayeredWindow(root, w, h)
+
+        root.bind("<Button-1>", self._handle_click)
+        root.bind("<Enter>", lambda e: self._set_hover(True))
+        root.bind("<Leave>", lambda e: self._set_hover(False))
+
+        self._render()
+        self._tick()
         self._keep_on_top()
 
     def _keep_on_top(self):
         """The taskbar can climb above topmost windows; re-assert now and then."""
         try:
-            self._root.attributes("-topmost", True)
-            self._root.lift()
+            self._win.keep_on_top()
         except Exception:
             return
         self._root.after(1500, self._keep_on_top)
-
-    def _place(self, w: int, h: int):
-        """Size the window and centre it above the taskbar."""
-        left, _top, right, bottom = _work_area(self._root)
-        x = left + (right - left - w) // 2
-        y = bottom - h - GAP_ABOVE_TASKBAR
-        self._root.geometry(f"{w}x{h}+{x}+{y}")
-        self._canvas.config(width=w, height=h)
-
-    def _set_mode(self, mode: str):
-        if mode == self._mode:
-            return
-        self._mode = mode
-        self._canvas.delete("all")
-        self._ids = {}
-        if mode == "button":
-            self._place(BTN_SIZE, BTN_SIZE)
-            self._draw_button()
-        else:
-            self._place(PILL_W, PILL_H)
-            self._draw_initial()
-
-    # ── Drawing ──────────────────────────────────────
-
-    def _draw_button(self):
-        """Round button with a mic glyph."""
-        c = self._canvas
-        s = BTN_SIZE
-        cx, cy = s // 2, s // 2
-
-        self._ids["bg"] = c.create_oval(
-            2, 2, s - 2, s - 2, fill=BG_PILL, outline=RING_IDLE, width=2,
-        )
-        # Mic capsule
-        c.create_oval(cx - 5, cy - 12, cx + 5, cy - 2, fill=ACCENT_GREEN, outline="")
-        c.create_oval(cx - 5, cy - 6, cx + 5, cy + 4, fill=ACCENT_GREEN, outline="")
-        c.create_rectangle(cx - 5, cy - 7, cx + 5, cy - 1, fill=ACCENT_GREEN, outline="")
-        # Cradle, stem, base
-        c.create_arc(cx - 9, cy - 8, cx + 9, cy + 10, start=180, extent=180,
-                     style="arc", outline=ACCENT_GREEN, width=2)
-        c.create_line(cx, cy + 10, cx, cy + 14, fill=ACCENT_GREEN, width=2)
-        c.create_line(cx - 5, cy + 14, cx + 5, cy + 14, fill=ACCENT_GREEN, width=2)
-
-        c.config(cursor="hand2")
-
-    def _draw_initial(self):
-        """Status pill: dot, label and waveform bars."""
-        c = self._canvas
-
-        self._ids["pill"] = self._draw_pill(c, 0, 0, PILL_W, PILL_H, RADIUS, fill=BG_PILL)
-
-        dx, dy, dr = 18, PILL_H // 2, 5
-        self._ids["dot"] = c.create_oval(
-            dx - dr, dy - dr, dx + dr, dy + dr, fill=ACCENT_GREEN, outline="",
-        )
-
-        self._ids["label"] = c.create_text(
-            36, PILL_H // 2,
-            text="LISTENING",
-            anchor="w",
-            font=("Inter", 11, "bold") if self._font_exists("Inter") else ("Segoe UI", 11, "bold"),
-            fill=ACCENT_GREEN,
-        )
-
-        bar_ids = []
-        bx_start = PILL_W - (BAR_COUNT * (BAR_W + BAR_GAP)) - 16
-        for i in range(BAR_COUNT):
-            bx = bx_start + i * (BAR_W + BAR_GAP)
-            cy = PILL_H // 2
-            h = BAR_MIN_H
-            bid = c.create_rectangle(
-                bx, cy - h // 2, bx + BAR_W, cy + h // 2,
-                fill=ACCENT_GREEN, outline="",
-            )
-            bar_ids.append((bid, bx))
-        self._ids["bars"] = bar_ids
-
-        c.config(cursor="hand2")
 
     # ── Interaction ──────────────────────────────────
 
@@ -266,143 +286,76 @@ class GlaidoOverlay:
         if self._on_click:
             threading.Thread(target=self._on_click, daemon=True).start()
 
-    def _hover(self, inside: bool):
-        if self._mode == "button" and "bg" in self._ids:
-            self._canvas.itemconfig(self._ids["bg"], outline=ACCENT_GREEN if inside else RING_IDLE)
+    def _set_hover(self, inside: bool):
+        self._hover = inside
 
     # ── State handling ───────────────────────────────
 
     def _apply_state(self, state: str):
         if state == "hidden":
             state = "idle"
+        if state not in ("idle", "listening", "processing", "done", "error"):
+            return
         self._state = state
 
-        if state == "idle":
-            self._stop_animation()
-            self._set_mode("button")
-            return
-
-        if state not in ("listening", "processing", "done", "error"):
-            return
-
-        self._set_mode("pill")
-        c = self._canvas
-
-        if state == "listening":
-            color = ACCENT_GREEN
-            text = "LISTENING"
-            self._start_animation(fast=True)
-        elif state == "processing":
-            color = ACCENT_AMBER
-            text = "THINKING..."
-            self._start_animation(fast=False)
-        elif state == "done":
-            color = ACCENT_GREEN
-            text = "DONE"
-            self._stop_animation()
-            self._freeze_bars(height=8, color=ACCENT_GREEN)
+        if state == "done":
+            self._color = COLOR_YELLOW
             self._root.after(900, lambda: self._back_to_idle("done"))
-        else:  # error
-            color = ACCENT_RED
-            text = "ERROR"
-            self._stop_animation()
-            self._freeze_bars(height=BAR_MAX_H, color=ACCENT_RED)
+        elif state == "error":
+            self._color = COLOR_RED
             self._root.after(2000, lambda: self._back_to_idle("error"))
-
-        c.itemconfig(self._ids["dot"], fill=color)
-        c.itemconfig(self._ids["label"], fill=color, text=text)
-        for bid, _ in self._ids["bars"]:
-            c.itemconfig(bid, fill=color)
+        elif state == "listening":
+            self._color = COLOR_YELLOW
+        elif state == "processing":
+            self._color = COLOR_AMBER
 
     def _back_to_idle(self, from_state: str):
         # A new recording may have started meanwhile; don't clobber it.
         if self._state == from_state:
-            self._apply_state("idle")
+            self._state = "idle"
 
     # ── Animation ────────────────────────────────────
 
-    def _start_animation(self, fast: bool = True):
-        self._stop_animation()
-        self._tick_interval = 45 if fast else 90
-        self._animate()
-
-    def _stop_animation(self):
-        if self._anim_id and self._root:
-            try:
-                self._root.after_cancel(self._anim_id)
-            except Exception:
-                pass
-        self._anim_id = None
-
-    def _animate(self):
-        if self._state not in ("listening", "processing") or self._mode != "pill":
-            return
-
-        self._phase += 0.18
-        c = self._canvas
-        cy = PILL_H // 2
-
-        color = ACCENT_GREEN if self._state == "listening" else ACCENT_AMBER
-
-        for i, (bid, bx) in enumerate(self._ids["bars"]):
-            # Sine wave per bar, offset by its own phase, plus a little jitter
-            raw = math.sin(self._phase + self._bar_phases[i])
-            h = int(BAR_MIN_H + (BAR_MAX_H - BAR_MIN_H) * (raw * 0.5 + 0.5))
-            h = max(BAR_MIN_H, min(BAR_MAX_H, h + random.randint(-2, 2)))
-
-            c.coords(bid, bx, cy - h // 2, bx + BAR_W, cy + h // 2)
-            c.itemconfig(bid, fill=color)
-
-        # Pulse the dot
-        self._dot_alpha = max(0.3, min(1.0, self._dot_alpha + self._dot_dir * 0.05))
-        if self._dot_alpha <= 0.3:
-            self._dot_dir = 1
-        elif self._dot_alpha >= 1.0:
-            self._dot_dir = -1
-
+    def _targets(self) -> tuple[float, float]:
+        """(logo opacity, glow strength) the current state is easing toward."""
+        t = time.monotonic()
         if self._state == "listening":
-            pulse_color = self._lerp_color("#3A5200", ACCENT_GREEN, self._dot_alpha)
-        else:
-            pulse_color = self._lerp_color("#5A3A00", ACCENT_AMBER, self._dot_alpha)
-        c.itemconfig(self._ids["dot"], fill=pulse_color)
+            return 1.0, 0.70 + 0.30 * math.sin(t * 5.0)
+        if self._state == "processing":
+            return 1.0, 0.50 + 0.25 * math.sin(t * 3.0)
+        if self._state == "done":
+            return 1.0, 1.0
+        if self._state == "error":
+            return 1.0, 0.85
+        return (HOVER_OPACITY if self._hover else IDLE_OPACITY), 0.0
 
-        self._anim_id = self._root.after(self._tick_interval, self._animate)
+    def _tick(self):
+        op_t, glow_t = self._targets()
+        self._opacity += (op_t - self._opacity) * 0.30
+        self._glow += (glow_t - self._glow) * 0.30
 
-    def _freeze_bars(self, height: int, color: str):
-        c = self._canvas
-        cy = PILL_H // 2
-        for bid, bx in self._ids["bars"]:
-            c.coords(bid, bx, cy - height // 2, bx + BAR_W, cy + height // 2)
-            c.itemconfig(bid, fill=color)
+        key = (round(self._opacity, 2), round(self._glow, 2), self._color)
+        if key != self._last_key:
+            self._last_key = key
+            self._render()
 
-    # ── Helpers ──────────────────────────────────────
+        self._root.after(TICK_MS, self._tick)
 
-    @staticmethod
-    def _draw_pill(canvas, x1, y1, x2, y2, r, **kwargs):
-        """Draw a stadium shape from two end-cap circles and a middle rectangle."""
-        fill = kwargs.get("fill", "black")
-        outline = kwargs.get("outline", "")
+    def _render(self):
+        """Compose logo + glow and push it to the layered window."""
+        opacity = max(0.0, min(1.0, self._opacity))
+        glow = max(0.0, min(1.0, self._glow))
 
-        items = []
-        items.append(canvas.create_oval(x1, y1, x1 + 2 * r, y2, fill=fill, outline=outline))
-        items.append(canvas.create_oval(x2 - 2 * r, y1, x2, y2, fill=fill, outline=outline))
-        items.append(canvas.create_rectangle(x1 + r, y1, x2 - r, y2, fill=fill, outline=outline))
-        return items[-1]
+        glow_layer = Image.new("RGBA", self._size, self._color + (0,))
+        glow_layer.putalpha(self._glow_mask.point(lambda v: int(v * glow)))
 
-    @staticmethod
-    def _lerp_color(c1: str, c2: str, t: float) -> str:
-        """Linearly interpolate between two hex colors."""
-        r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
-        r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
-        r = int(r1 + (r2 - r1) * t)
-        g = int(g1 + (g2 - g1) * t)
-        b = int(b1 + (b2 - b1) * t)
-        return f"#{r:02x}{g:02x}{b:02x}"
+        logo = self._base.copy()
+        logo.putalpha(self._logo_mask.point(lambda v: int(v * opacity)))
 
-    @staticmethod
-    def _font_exists(name: str) -> bool:
-        try:
-            import tkinter.font as tkfont
-            return name in tkfont.families()
-        except Exception:
-            return False
+        frame = Image.alpha_composite(self._hit_layer, glow_layer)
+        frame = Image.alpha_composite(frame, logo)
+
+        # UpdateLayeredWindow wants premultiplied BGRA
+        r, g, b, a = frame.convert("RGBa").split()
+        data = Image.merge("RGBA", (b, g, r, a)).tobytes()
+        self._win.present(data, *self._pos)
