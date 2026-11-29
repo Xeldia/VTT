@@ -115,6 +115,10 @@
     <div class="row sliderrow">
       <input id="hue" type="range" min="0" max="360" step="1" value="48" aria-label="Pick any color along the rainbow">
     </div>
+    <div class="row">
+      <div class="label"><span class="name">Floating logo</span><span class="sub" id="logomsg" aria-live="polite">Drag it anywhere on your screen</span></div>
+      <div class="ctl"><button id="logoreset" class="btn" type="button">Reset position</button></div>
+    </div>
   </section>
 
   <footer class="reveal">Your words are typed into whatever field has the cursor, as you speak. Closing this window quits VTT; minimizing is fine.</footer>
@@ -133,7 +137,7 @@
   const g = (window.gsap && !reduce) ? window.gsap : null;
 
   // Edge/Chrome remember an app window's last size; keep this one compact.
-  try { if (window.outerWidth > 760 || window.outerHeight > 700) window.resizeTo(540, 580); } catch (_) { /* not allowed here */ }
+  try { if (window.outerWidth > 760 || window.outerHeight > 700) window.resizeTo(540, 625); } catch (_) { /* not allowed here */ }
 
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
@@ -435,6 +439,17 @@
 
   if (THEME0 === "rainbow") { startRainbow(); markTheme("rainbow"); }
   else { setAccentNow(THEME0); $hue.value = Math.round(rgbToHue(...hexToRgb(THEME0))); markTheme(THEME0); }
+
+  /* ---------- floating logo ---------- */
+  const $logomsg = $("logomsg");
+  $("logoreset").addEventListener("click", async () => {
+    try {
+      await post("/cmd", { type: "logo_reset" });
+      $logomsg.textContent = "Back at the bottom center.";
+      if (g) g.fromTo($logomsg, { opacity: 0, y: 4 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" });
+    } catch (_) { $logomsg.textContent = "Lost connection to VTT."; }
+    setTimeout(() => { $logomsg.textContent = "Drag it anywhere on your screen"; }, 3500);
+  });
 
   /* ---------- connection to VTT ---------- */
   if (!SR) {

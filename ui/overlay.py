@@ -32,8 +32,9 @@ from PIL import Image, ImageChops, ImageFilter
 LOGO_PATH = Path(__file__).resolve().parent / "logo.png"
 
 # ── Look ─────────────────────────────────────────────
-LOGO_W = 84            # logo width in px
-GLOW_PAD = 34          # room around the logo for the glow
+LOGO_W = 56            # logo width in px
+GLOW_PAD = 24          # room around the logo for the glow
+DRAG_THRESHOLD = 4     # px of mouse movement before a press becomes a drag (otherwise it's a click)
 GAP_ABOVE_TASKBAR = 6
 
 IDLE_OPACITY = 0.30
@@ -175,6 +176,18 @@ def _work_area(root: tk.Tk) -> tuple[int, int, int, int]:
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 48
 
 
+def _virtual_screen(root: tk.Tk) -> tuple[int, int, int, int]:
+    """All monitors together: (left, top, right, bottom)."""
+    try:
+        u32 = ctypes.windll.user32
+        left, top, width, height = (u32.GetSystemMetrics(i) for i in (76, 77, 78, 79))  # SM_*VIRTUALSCREEN
+        if width and height:
+            return left, top, left + width, top + height
+    except Exception:
+        pass
+    return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
+
+
 def _hex_to_rgb(value: str) -> tuple[int, int, int]:
     value = value.lstrip("#")
     return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
@@ -186,10 +199,15 @@ class GlaidoOverlay:
 
     States: 'idle' (also 'hidden'), 'listening', 'processing', 'done', 'error'
     on_click: called (on a worker thread) when the logo is clicked.
+    pos:      saved (x, y) of the window, or None for bottom-center above the taskbar.
+    on_move:  called with the new (x, y) after the user drags the logo, or (None, None) after a reset.
     """
 
-    def __init__(self, on_click=None, accent: str = "#FFD928"):
+    def __init__(self, on_click=None, accent: str = "#FFD928", pos=None, on_move=None):
         self._on_click = on_click
+        self._start_pos = pos
+        self._on_move = on_move
+        self._drag = None
         # Logo + glow colour (the theme). 'rainbow' cycles through every hue.
         self._rainbow = accent == "rainbow"
         self._accent = _hex_to_rgb("#FFD928" if self._rainbow else accent)
@@ -268,8 +286,8 @@ class GlaidoOverlay:
         self._base = self._tinted(self._accent)
 
         # Soft halo: a wide blur plus a tight blur of the logo shape
-        wide = self._logo_mask.filter(ImageFilter.GaussianBlur(14)).point(lambda v: min(255, int(v * 1.7)))
-        tight = self._logo_mask.filter(ImageFilter.GaussianBlur(5)).point(lambda v: min(255, int(v * 0.9)))
+        wide = self._logo_mask.filter(ImageFilter.GaussianBlur(9)).point(lambda v: min(255, int(v * 1.7)))
+        tight = self._logo_mask.filter(ImageFilter.GaussianBlur(3)).point(lambda v: min(255, int(v * 0.9)))
         self._glow_mask = ImageChops.add(wide, tight)
 
         # Windows lets clicks fall through zero-alpha pixels. A ~1% opaque backing
@@ -288,16 +306,16 @@ class GlaidoOverlay:
         root.resizable(False, False)
         root.config(cursor="hand2")
 
-        left, _top, right, bottom = _work_area(root)
-        x = left + (right - left - w) // 2
-        y = bottom - h - GAP_ABOVE_TASKBAR + GLOW_PAD // 2   # glow margin may overlap the taskbar edge
+        x, y = self._clamp(*self._start_pos) if self._start_pos else self._default_pos()
         self._pos = (x, y)
         root.geometry(f"{w}x{h}+{x}+{y}")
         root.deiconify()
 
         self._win = _LayeredWindow(root, w, h)
 
-        root.bind("<Button-1>", self._handle_click)
+        root.bind("<ButtonPress-1>", self._press)
+        root.bind("<B1-Motion>", self._motion)
+        root.bind("<ButtonRelease-1>", self._release)
         root.bind("<Enter>", lambda e: self._set_hover(True))
         root.bind("<Leave>", lambda e: self._set_hover(False))
 
@@ -313,7 +331,63 @@ class GlaidoOverlay:
             return
         self._root.after(1500, self._keep_on_top)
 
+    # ── Position ─────────────────────────────────────
+
+    def _default_pos(self) -> tuple[int, int]:
+        """Bottom-center, just above the taskbar."""
+        left, _top, right, bottom = _work_area(self._root)
+        w, h = self._size
+        return (left + (right - left - w) // 2,
+                bottom - h - GAP_ABOVE_TASKBAR + GLOW_PAD // 2)   # glow margin may overlap the taskbar edge
+
+    def _clamp(self, x: int, y: int) -> tuple[int, int]:
+        """Keep the logo itself (not just its glow margin) on a visible screen."""
+        left, top, right, bottom = _virtual_screen(self._root)
+        w, h = self._size
+        return (max(left - GLOW_PAD, min(int(x), right - w + GLOW_PAD)),
+                max(top - GLOW_PAD, min(int(y), bottom - h + GLOW_PAD)))
+
+    def reset_position(self):
+        """Thread-safe: put the logo back at the bottom center."""
+        if self._root:
+            self._root.after(0, self._apply_reset)
+
+    def _apply_reset(self):
+        self._pos = self._default_pos()
+        self._root.geometry(f"+{self._pos[0]}+{self._pos[1]}")
+        self._render()
+        if self._on_move:
+            self._on_move(None, None)
+
     # ── Interaction ──────────────────────────────────
+
+    def _press(self, event):
+        self._drag = {"mx": event.x_root, "my": event.y_root, "x": self._pos[0], "y": self._pos[1], "moved": False}
+
+    def _motion(self, event):
+        d = self._drag
+        if not d:
+            return
+        dx, dy = event.x_root - d["mx"], event.y_root - d["my"]
+        if not d["moved"]:
+            if abs(dx) < DRAG_THRESHOLD and abs(dy) < DRAG_THRESHOLD:
+                return
+            d["moved"] = True
+            self._root.config(cursor="fleur")
+        self._pos = self._clamp(d["x"] + dx, d["y"] + dy)
+        self._render()
+
+    def _release(self, _event):
+        d, self._drag = self._drag, None
+        if not d:
+            return
+        self._root.config(cursor="hand2")
+        if d["moved"]:
+            self._root.geometry(f"+{self._pos[0]}+{self._pos[1]}")   # keep Tk's idea of the position in sync
+            if self._on_move:
+                self._on_move(*self._pos)
+        else:
+            self._handle_click()
 
     def _handle_click(self, _event=None):
         if self._on_click:

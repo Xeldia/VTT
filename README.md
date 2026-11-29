@@ -15,7 +15,7 @@ venv\Scripts\python vtt.py
 
 ## Using it
 
-- The VT logo floats bottom-center above the taskbar: see-through when idle, glowing while listening.
+- The VT logo floats bottom-center above the taskbar: see-through when idle, glowing while listening. Drag it anywhere (it stays on screen and remembers its spot as `LOGO_POS` in `.env`); a plain click still starts/stops dictation. "Reset position" in the VTT window puts it back.
 - Click the logo or press the hotkey (default `Ctrl+Shift+Space`) to start, again to stop.
 - Your words are **typed into whatever field has the cursor, word for word while you talk**. If the recognizer revises a word, VTT backspaces and retypes just that part; the last, still-forming word is held back until the next one arrives. If the VTT window is in front, VTT first returns to the app you were using.
 - Typing is sent as raw Unicode, so Caps Lock and the keyboard layout don't affect it. VTT won't type while a menu is open or while you're still holding the hotkey.

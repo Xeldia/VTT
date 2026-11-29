@@ -17,6 +17,7 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +39,14 @@ _BROWSER_CANDIDATES = [
     r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
     r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
 ]
+
+
+class _QuietServer(ThreadingHTTPServer):
+    """A page that closes mid-request is normal here; don't print a traceback for it."""
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def _find_browser() -> str | None:
@@ -86,7 +95,7 @@ class BrowserSTT:
 
     def serve(self):
         """Start the local server in a background thread."""
-        self._server = ThreadingHTTPServer(("127.0.0.1", self.port), self._make_handler())
+        self._server = _QuietServer(("127.0.0.1", self.port), self._make_handler())
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
@@ -96,7 +105,7 @@ class BrowserSTT:
         exe = _find_browser()
         if exe:
             self._browser_proc = subprocess.Popen(
-                [exe, f"--app={url}", "--window-size=540,580", "--window-position=40,40"],
+                [exe, f"--app={url}", "--window-size=540,625", "--window-position=40,40"],
             )
         else:
             webbrowser.open(url)

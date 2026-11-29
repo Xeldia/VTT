@@ -34,6 +34,14 @@ ENGINE = os.environ.get("STT_ENGINE", "browser").strip().lower()
 MODEL = os.environ.get("MODEL", "gemini-2.0-flash")
 STT_LANG = os.environ.get("STT_LANG", "en-US")
 STT_PORT = int(os.environ.get("STT_PORT", "8765"))
+def _parse_pos(raw: str):
+    """'123,456' -> (123, 456); anything else -> None (use the default spot)."""
+    m = re.fullmatch(r"\s*(-?\d+)\s*,\s*(-?\d+)\s*", raw or "")
+    return (int(m[1]), int(m[2])) if m else None
+
+
+LOGO_POS = _parse_pos(os.environ.get("LOGO_POS", ""))   # where you last dragged the floating logo
+
 _THEME_RE = r"#[0-9a-fA-F]{6}|rainbow"
 THEME = os.environ.get("THEME_COLOR", "#FFD928")   # '#RRGGBB' or 'rainbow' (accent for logo, glow, window)
 if not re.fullmatch(_THEME_RE, THEME):
@@ -79,7 +87,12 @@ def _make_engine():
 
 
 engine = _make_engine()
-overlay = GlaidoOverlay(on_click=lambda: _on_hotkey(), accent=THEME)
+overlay = GlaidoOverlay(
+    on_click=lambda: _on_hotkey(),
+    accent=THEME,
+    pos=LOGO_POS,
+    on_move=lambda x, y: _save_logo_pos(x, y),
+)
 tray = TrayIcon(on_quit=lambda: _quit())
 tray.set_theme(THEME if THEME.startswith("#") else "#FFD928")
 # Types the transcript into the active field word for word while you talk.
@@ -164,6 +177,14 @@ def _save_hotkey(value: str):
     _save_setting("HOTKEY", value)
 
 
+def _save_logo_pos(x, y):
+    """Remember where the floating logo was dropped ((None, None) = back to the default spot)."""
+    try:
+        _save_setting("LOGO_POS", "" if x is None else f"{x},{y}")
+    except OSError:
+        pass   # position just won't survive a restart
+
+
 def _change_theme(value: str) -> dict:
     """Recolour the logo, glow and tray icon live, and remember the choice."""
     global THEME
@@ -219,6 +240,9 @@ def _on_stt_command(cmd: dict) -> dict:
         return _change_hotkey(str(cmd.get("value", "")))
     if kind == "theme":
         return _change_theme(str(cmd.get("value", "")))
+    if kind == "logo_reset":
+        overlay.reset_position()
+        return {"ok": True}
     return {"ok": False, "error": "Unknown command."}
 
 
